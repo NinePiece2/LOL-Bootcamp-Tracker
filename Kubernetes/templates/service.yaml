@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: lol-bootcamp-tracker-ui-service
+spec:
+  type: ClusterIP
+  selector:
+    run: lol-bootcamp-tracker-ui
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.service.port }}
+      targetPort: 3000

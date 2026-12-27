@@ -15,6 +15,9 @@ func Run(ctx context.Context, store *Store, queueURL, queueSchema string, proces
 	if err := store.CheckSchema(ctx); err != nil {
 		return err
 	}
+	if err := postgresbackend.Migrate(ctx, postgresbackend.Options{ConnString: queueURL, Schema: queueSchema}); err != nil {
+		return fmt.Errorf("migrate BullMQ queue schema: %w", err)
+	}
 	backend := postgresbackend.New(postgresbackend.Options{
 		ConnString: queueURL, Schema: queueSchema, SkipMigrations: true,
 	})

@@ -266,23 +266,86 @@ drizzle/                        # Database migrations
 ### Deployment Options
 
 #### **Kubernetes:**
-The sample expects an external PostgreSQL URL in the `url` key of the
-`lol-bootcamp-database` secret, a Better Auth secret in `lol-bootcamp-auth`,
-API credentials in `lol-bootcamp-api`, and a TLS secret named `ssl-cert`, all
-in the `lol-bootcamp-tracker` namespace. See [migration instructions](docs/MIGRATION.md)
-before deploying. The sample does not delete previously provisioned Redis
-resources from an existing cluster. A TLS private key was previously committed
-in the sample; rotate it if it was ever used.
+The Helm chart in `Kubernetes/` deploys the web app, worker, Service, autoscaler
+and HAProxy Ingress. It uses fixed resource names, so install only one release per
+namespace. Prepare a new database as described in
+[Database migration](docs/MIGRATION.md). The chart creates its application
+Secrets; no application Secrets or ConfigMaps need to be created separately.
+It cannot obtain external database or API credentials for you. Supply them in
+a private Helm values file outside the repository:
 
-After preparing the new database and secrets, set the web and worker image
-tags in the sample manifests to the same built commit SHA, then apply them:
-
-```bash
-kubectl apply -f Kubernetes/
+```yaml
+credentials:
+  betterAuthSecret: "your-unique-random-auth-secret"
+  databaseUrl: "postgresql://user:password@host:5432/database"
+  riotApiKey: "your-riot-api-key"
+  twitchClientId: "your-twitch-client-id"
+  twitchClientSecret: "your-twitch-client-secret"
+  twitchEventsubSecret: "your-random-eventsub-secret"
 ```
 
-The manual deployment workflow updates images only; it does not apply the
-manifests or migrate the database.
+Replace every placeholder, including the auth and EventSub secrets, with real
+values. Protect the file and do not commit it. Helm stores supplied values in
+release history, and rendered manifests contain the Secret contents: restrict
+access to Helm releases and Kubernetes Secrets, protect backups, and enable
+encryption at rest. Avoid publishing Helm dry-run output.
+
+The Service and Ingress use HTTP only. Install the HAProxy Ingress controller
+(`ingressClassName: haproxy`) separately; the chart does not install it or
+require cert-manager. An external load balancer must terminate public HTTPS
+using its own publicly trusted certificate, as Twitch EventSub requires HTTPS.
+Configure it to forward HTTP to HAProxy with the public hostname. Restrict
+access to the HTTP backend to the load balancer and trusted networks, and
+configure forwarded headers and HTTPS redirects at the trusted proxy boundary.
+Traffic between the load balancer, Ingress, and Service is unencrypted.
+
+With the controller in place, install with the web and worker images
+built from the same commit:
+
+```bash
+helm upgrade --install lol-bootcamp-tracker ./Kubernetes \
+  --namespace lol-bootcamp-tracker \
+  --create-namespace \
+  --values /path/to/private-values.yaml \
+  --set-string 'image.webTag=web-<commit-sha>' \
+  --set-string 'image.workerTag=worker-<commit-sha>' \
+  --set-string app.url=https://your-domain.com \
+  --set-string ingress.host=your-domain.com
+```
+
+The chart defaults to `lol-bootcamp-tracker.romitsagu.com`; omit the last two
+flags to use that domain.
+
+Set other options in `Kubernetes/values.yaml` using a separate values file or
+Helm flags, including `image.repository` if your images are published elsewhere.
+Set `app.url` and `ingress.host` to the same public origin and hostname. Next.js
+inlines `NEXT_PUBLIC_*` variables into browser bundles at image build time;
+setting `app.url` at deployment time does not change those bundled values.
+Set `ingress.enabled=false` if using another routing solution. The chart rolls
+out the web and worker pods when chart-managed credentials change.
+
+**Existing installations:** plan the TLS and traffic cutover first. The
+Service changes from a public HTTPS LoadBalancer to an internal HTTP
+ClusterIP, and the Nginx sidecar and its certificate mount are
+removed. Installing over the old unmanaged resources requires a Helm version
+supporting `--take-ownership`; add that flag to the command above after
+checking that no other Helm release owns those resources. The old `nginx-config`
+ConfigMap and previously provisioned Redis resources are not removed. A TLS
+private key was previously committed in the sample; rotate it if ever used.
+The chart also takes ownership of the three existing application Secrets and
+replaces their contents with the supplied values. Preserve the existing
+credentials in the private values file if they should remain unchanged.
+When upgrading from a chart version with the private CA, Helm removes its
+managed Issuers and CA Certificate. Previously generated certificate Secrets
+may remain; review their ownership and usage before removing them.
+
+After both images build on `main`, the deployment workflow rolls out the web
+image first; the web container applies pending application migrations before it
+becomes ready. It then rolls out the worker image. The workflow can also be
+started manually with a built commit SHA. It does not update Helm's stored
+values. Supply the currently deployed image tags on subsequent Helm upgrades,
+or an upgrade can revert the images. Apply the chart's readiness probe before
+using this workflow, and keep migrations compatible with old pods during rollout.
 
 #### **Docker Compose (recommended):**
 (Assuming you have docker and docker compose installed)
@@ -291,8 +354,9 @@ manifests or migrate the database.
 3. Make SSL certificates for nginx `mkdir certs & openssl req -x509 -newkey rsa:2048 -keyout certs/ssl.key -out certs/ssl.crt -days 36500 -nodes -subj "/CN=localhost"`.
 4. Generate secret for the app `../scripts/generate-secrets.sh`.
 5. Edit the `.env` file with the secrets, Riot API Key, Twitch API key, deployed url and the admin user.
-6. Prepare a new empty database and explicitly run both migration steps from
-   [Database migration](docs/MIGRATION.md).
+6. Prepare a new empty database as described in
+   [Database migration](docs/MIGRATION.md). The web app and worker initialize
+   their schemas on startup.
 7. Run the containers `docker compose up -d`
 
 

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: lol-bootcamp-tracker
+description: League of Legends bootcamp tracker and worker
+type: application
+version: 0.1.0

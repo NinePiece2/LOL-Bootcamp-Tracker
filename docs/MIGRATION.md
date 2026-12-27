@@ -1,7 +1,8 @@
 # Database migration
 
-The application and BullMQ use an external PostgreSQL database. Migrations are
-never run automatically at application or worker startup.
+The application and BullMQ use an external PostgreSQL database. Web startup
+checks and applies pending application migrations before starting the server.
+Worker startup initializes or updates the separate BullMQ queue schema.
 
 **Do not run the baseline against an existing database.** When ready for
 cutover, provision a new database with an empty `public` schema and set
@@ -9,45 +10,34 @@ cutover, provision a new database with an empty `public` schema and set
 are not migrated. The application migrations include removal of legacy auth
 tables and password hashes.
 
-From the repository root, initialize the application schema once:
-
-```bash
-ALLOW_INITIAL_SCHEMA_MIGRATION=true npm run db:migrate
-```
-
-The command refuses an initial baseline on a non-empty `public` schema. It
-checks the migration ledger and takes an advisory lock. Later updates use
-`npm run db:migrate` without the initial-migration flag. The migrations
-currently target `public`; omit the `schema` URL parameter or set it to `public`.
-
-Initialize the separate BullMQ schema explicitly:
-
-```bash
-cd worker
-go run ./cmd/worker migrate-queue
-```
+Start the web app first; it initializes an empty database automatically. Its
+migration check refuses an initial baseline on a non-empty `public` schema,
+validates the migration ledger, and takes an advisory lock. Migration errors
+prevent the server from starting. The migrations currently target `public`;
+omit the `schema` URL parameter or set it to `public`. `npm run db:migrate`
+also runs this check without starting the web server.
 
 `BULLMQ_SCHEMA` defaults to `bullmq` and may be set to another PostgreSQL
-identifier. Use the same value for migration and worker startup. The database
-role running these commands needs schema creation and migration privileges.
-The worker does not create or alter queue schemas automatically.
+identifier. Use the same value for all worker instances. The database role
+used by the web app needs application migration privileges, and the worker
+role needs queue schema creation and migration privileges. The worker must
+start after the application schema is ready; if it starts too early it exits
+and must be restarted.
 
-For Docker Compose, configure `docker/.env` to point to a new empty database,
-then run these commands from `docker`:
-
-```bash
-docker compose --profile tools run --rm -e ALLOW_INITIAL_SCHEMA_MIGRATION=true migrate
-docker compose --profile tools run --rm queue-migrate
-docker compose up -d
-```
-
-CI publishes separate web, migration and worker images, including tags tied to
-the commit SHA. For the Kubernetes sample, perform both migration steps and
-provision secrets first. Set the web and worker image tags in the updated
-manifests to the same built SHA and apply those manifests before using the
-manual deployment workflow. The workflow updates images only; it does not
-apply deployment configuration or run database migrations. In particular,
-an existing worker deployment must be updated to remove its old Node command.
+CI publishes web and worker images, including tags tied to the commit SHA.
+For Kubernetes, supply the credentials to the Helm chart and install it with
+the web and worker image tags set to the same built SHA; see the
+[Kubernetes deployment instructions](../README.md#kubernetes).
+After both builds succeed, the deployment workflow updates the web image and
+waits for its rollout before updating the worker. It can also be run manually
+with a full built commit SHA. Automatic deployments reject builds that are no
+longer the head of `main`. Deployments are serialized, although GitHub may
+replace an older pending run with a newer one. The production environment
+reports deployment status. The workflow does not update Helm's stored values.
+Supply the current tags on Helm upgrades to avoid reverting the images. In
+particular, an existing worker deployment must be updated to remove its old
+Node command. During rolling updates, migrations must remain compatible with
+the old web and worker versions until they have been replaced.
 
 `npm run test:migrations` creates and drops a **new temporary database** using
 `DISPOSABLE_DATABASE_ADMIN_URL` and verifies the baseline, queue migration and

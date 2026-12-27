@@ -5,7 +5,7 @@ backend. It checks spectator games, Riot names and ranks, Twitch streams and
 champion playrates. Finished games enqueue delayed match and rank updates
 through a transactional outbox.
 
-After preparing a new database and queue schema as described in
+After starting the web app against a new database as described in
 [Database migration](./MIGRATION.md), run:
 
 ```bash
@@ -17,6 +17,7 @@ The worker reads `.env` from the repository root when run locally. It requires
 `TWITCH_CLIENT_SECRET`. Set `BULLMQ_SCHEMA` if the queue does not use the
 default `bullmq` schema. Run one worker replica per Riot API key: its rate
 limiter is process-local and is not shared with the web application.
+The worker initializes its queue schema automatically on startup.
 
 For tests, run `cd worker && go test ./...`. Setting `DATABASE_URL` enables
 integration tests that create and remove isolated temporary schemas without

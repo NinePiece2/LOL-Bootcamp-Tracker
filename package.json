@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "sh scripts/start-web.sh next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "sh scripts/start-web.sh next start",
     "lint": "eslint",
     "test:ui": "tsx --test tests/data-table.test.tsx",
     "test:db": "tsx --test tests/drizzle.integration.test.ts",
