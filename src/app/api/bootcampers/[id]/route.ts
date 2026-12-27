@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { bootcamperStore } from '@/lib/db';
 import { getTwitchClient } from '@/lib/twitch-api';
 import { getRiotClient } from '@/lib/riot-api';
 import { auth } from '@/lib/auth';
+import { serializeBootcamperImage } from '@/lib/drizzle/bootcamper';
 
 const updateBootcamperSchema = z.object({
   name: z.string().optional(),
@@ -22,19 +23,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const bootcamper = await prisma.bootcamper.findUnique({
-      where: { id },
-      include: {
-        games: {
-          orderBy: { startedAt: 'desc' },
-          take: 10,
-        },
-        twitchStreams: {
-          orderBy: { startedAt: 'desc' },
-          take: 10,
-        },
-      },
-    });
+    const bootcamper = await bootcamperStore.findWithHistory(id);
 
     if (!bootcamper) {
       return NextResponse.json(
@@ -43,7 +32,7 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(bootcamper);
+    return NextResponse.json(serializeBootcamperImage(bootcamper));
   } catch (error) {
     console.error('Error fetching bootcamper:', error);
     return NextResponse.json(
@@ -72,9 +61,7 @@ export async function PATCH(
     const data = updateBootcamperSchema.parse(body);
 
     // Check if bootcamper exists
-    const existing = await prisma.bootcamper.findUnique({
-      where: { id },
-    });
+    const existing = await bootcamperStore.find(id);
 
     if (!existing) {
       return NextResponse.json(
@@ -155,9 +142,7 @@ export async function PATCH(
 
   // Handle Twitch account changes
   let twitchUserId: string | undefined;
-  // Prisma expects bytes as Uint8Array<ArrayBuffer> (or the NullableBytesFieldUpdateOperationsInput shape).
-  // Use the more specific generic so TypeScript narrows correctly and we can cast the fetched buffer.
-  let twitchProfileImage: Uint8Array<ArrayBuffer> | undefined;
+  let twitchProfileImage: Buffer | undefined;
     const twitchChanged = data.twitchLogin && data.twitchLogin !== existing.twitchLogin;
 
     if (twitchChanged) {
@@ -175,15 +160,13 @@ export async function PATCH(
 
     const imageResponse = await fetch(users[0].profile_image_url);
     const arrayBuffer = await imageResponse.arrayBuffer();
-    twitchProfileImage = new Uint8Array(arrayBuffer as ArrayBuffer) as unknown as Uint8Array<ArrayBuffer>;
+    twitchProfileImage = Buffer.from(arrayBuffer);
       
       // Note: Worker sync will automatically update Twitch jobs within 2 minutes
     }
 
     // Update bootcamper
-    const bootcamper = await prisma.bootcamper.update({
-      where: { id },
-      data: {
+    const bootcamper = await bootcamperStore.update(id, {
         // Prevent non-admins from changing admin-only fields
         ...(data.name !== undefined && { name: data.name || null }),
         ...(data.riotId !== undefined && { riotId: data.riotId || null }),
@@ -191,7 +174,7 @@ export async function PATCH(
         ...(newSummonerName && { summonerName: newSummonerName }),
         ...(data.twitchLogin !== undefined && { twitchLogin: data.twitchLogin }),
         ...(twitchUserId && { twitchUserId }),
-        ...(twitchProfileImage && { twitchProfileImage: { set: twitchProfileImage } }),
+        ...(twitchProfileImage && { twitchProfileImage }),
         // Role changes reserved for admins
         ...(session.user.isAdmin && data.role !== undefined && { role: data.role }),
         ...(data.startDate !== undefined && {
@@ -205,7 +188,6 @@ export async function PATCH(
         }),
         // Only admins may set status (to avoid spoofing in user's list)
         ...(session.user.isAdmin && data.status !== undefined && { status: data.status }),
-      },
     });
 
     // Note: Worker sync will automatically pick up any changes within 2 minutes
@@ -216,7 +198,7 @@ export async function PATCH(
       console.log(`✅ Twitch account updated for ${bootcamper.summonerName}. Worker will sync jobs within 2 minutes.`);
     }
 
-    return NextResponse.json(bootcamper);
+    return NextResponse.json(serializeBootcamperImage(bootcamper));
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -250,9 +232,7 @@ export async function DELETE(
     const { id } = await params;
     
     // Check if bootcamper exists
-    const existing = await prisma.bootcamper.findUnique({
-      where: { id },
-    });
+    const existing = await bootcamperStore.find(id);
 
     if (!existing) {
       return NextResponse.json(
@@ -270,9 +250,7 @@ export async function DELETE(
     }
 
     // Delete bootcamper (jobs will be cleaned up by sync process)
-    await prisma.bootcamper.delete({
-      where: { id },
-    });
+    await bootcamperStore.delete(id);
 
     console.log(`🗑️  Deleted bootcamper: ${existing.summonerName} (ID: ${id})`);
     console.log(`Note: Worker jobs will be cleaned up in next sync cycle`);

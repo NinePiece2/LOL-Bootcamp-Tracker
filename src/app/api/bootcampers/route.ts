@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { bootcamperStore } from '@/lib/db';
 import { getRiotClient } from '@/lib/riot-api';
 import { getTwitchClient } from '@/lib/twitch-api';
 import { RiotRegion } from '@/lib/types';
 import { auth } from '@/lib/auth';
+import { isMissingAssociationTable, serializeBootcamperImage } from '@/lib/drizzle/bootcamper';
+
+function isDuplicateAssociation(error: unknown) {
+  if (!(error instanceof Error) || !(error.cause instanceof Error)) return false;
+  const cause = error.cause;
+  return 'code' in cause && cause.code === '23505'
+    && 'constraint' in cause && cause.constraint === 'user_bootcampers_user_id_bootcamper_id_key';
+}
 
 const createBootcamperSchema = z.object({
   name: z.string().optional(),
@@ -42,9 +50,7 @@ export async function POST(request: NextRequest) {
       console.log('Creating user association to default bootcamper:', data.defaultBootcamperId);
 
       // Fetch the default bootcamper (canonical)
-      const defaultBootcamper = await prisma.bootcamper.findUnique({
-        where: { id: data.defaultBootcamperId },
-      });
+      const defaultBootcamper = await bootcamperStore.find(data.defaultBootcamperId);
 
       if (!defaultBootcamper || !defaultBootcamper.isDefault) {
         return NextResponse.json({ error: 'Default bootcamper not found' }, { status: 404 });
@@ -54,22 +60,20 @@ export async function POST(request: NextRequest) {
       // (migration not applied), fall back to the legacy behavior of creating a duplicated bootcamper row
       try {
         // Prevent duplicate association
-        const existingAssoc = await prisma.userBootcamper.findFirst({
-          where: { userId: session.user.id, bootcamperId: defaultBootcamper.id },
-        });
+        const existingAssoc = await bootcamperStore.findAssociationByUserAndPlayer(
+          session.user.id, defaultBootcamper.id,
+        );
 
         if (existingAssoc) {
           return NextResponse.json({ error: 'This bootcamper is already in your list' }, { status: 400 });
         }
 
-        const assoc = await prisma.userBootcamper.create({
-          data: {
+        const assoc = await bootcamperStore.createAssociation({
             userId: session.user.id,
             bootcamperId: defaultBootcamper.id,
             nameOverride: data.name || null,
             startDate: new Date(data.startDate),
             plannedEndDate: new Date(data.plannedEndDate),
-          },
         });
 
         // Return canonical bootcamper data augmented with association details for frontend
@@ -84,13 +88,14 @@ export async function POST(request: NextRequest) {
           linkedToDefaultId: defaultBootcamper.id,
         };
 
-        return NextResponse.json(responseObj, { status: 201 });
+        return NextResponse.json(serializeBootcamperImage(responseObj), { status: 201 });
       } catch (err: unknown) {
-        const maybe = err as { code?: string; message?: unknown } | undefined;
-        if (maybe?.code === 'P2021' || (maybe?.message && String(maybe.message).includes('user_bootcampers'))) {
+        if (isDuplicateAssociation(err)) {
+          return NextResponse.json({ error: 'This bootcamper is already in your list' }, { status: 400 });
+        }
+        if (isMissingAssociationTable(err)) {
           // Fallback: create a user-specific bootcamper row (legacy behavior)
-          const userReference = await prisma.bootcamper.create({
-            data: {
+          const userReference = await bootcamperStore.create({
               name: data.name || defaultBootcamper.name,
               summonerName: defaultBootcamper.summonerName,
               summonerId: defaultBootcamper.summonerId,
@@ -127,13 +132,12 @@ export async function POST(request: NextRequest) {
               peakFlexRank: defaultBootcamper.peakFlexRank,
               peakFlexLP: defaultBootcamper.peakFlexLP,
               peakUpdatedAt: defaultBootcamper.peakUpdatedAt,
-            },
           });
 
           console.log(`✅ Created user reference to default bootcamper (legacy fallback): ${userReference.summonerName}`);
           console.log(`   Linked ID: ${defaultBootcamper.id} → User bootcamper ID: ${userReference.id}`);
 
-          return NextResponse.json(userReference, { status: 201 });
+          return NextResponse.json(serializeBootcamperImage(userReference), { status: 201 });
         }
 
         throw err;
@@ -176,7 +180,7 @@ export async function POST(request: NextRequest) {
     }
 
   let twitchUserId: string | undefined;
-  let twitchProfileImage: Uint8Array<ArrayBuffer> | undefined;
+  let twitchProfileImage: Buffer | undefined;
     if (data.twitchLogin) {
       const twitchClient = getTwitchClient();
       const twitchUser = await twitchClient.getUserByLogin(data.twitchLogin);
@@ -189,7 +193,7 @@ export async function POST(request: NextRequest) {
             const imageResponse = await fetch(twitchUser.profile_image_url);
             if (imageResponse.ok) {
               const arrayBuffer = await imageResponse.arrayBuffer();
-              twitchProfileImage = new Uint8Array(arrayBuffer as ArrayBuffer) as unknown as Uint8Array<ArrayBuffer>;
+              twitchProfileImage = Buffer.from(arrayBuffer);
               console.log('✅ Downloaded Twitch profile image');
             }
           } catch (error) {
@@ -200,20 +204,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Check if this bootcamper already exists in the default list
-    const existingDefaultBootcamper = await prisma.bootcamper.findFirst({
-      where: {
-        puuid: summoner.puuid,
-        isDefault: true,
-      },
-    });
+    const existingDefaultBootcamper = await bootcamperStore.findDefaultByPuuid(summoner.puuid);
 
     if (existingDefaultBootcamper && !session.user.isAdmin) {
       // User is trying to add someone who's already in the default list
       // Create a reference to the default bootcamper instead (no duplicate workers)
       console.log(`📌 Found existing default bootcamper: ${existingDefaultBootcamper.summonerName}`);
 
-      const userReference = await prisma.bootcamper.create({
-        data: {
+      const userReference = await bootcamperStore.create({
           name: data.name || existingDefaultBootcamper.name,
           summonerName: existingDefaultBootcamper.summonerName,
           summonerId: existingDefaultBootcamper.summonerId,
@@ -250,13 +248,12 @@ export async function POST(request: NextRequest) {
           peakFlexRank: existingDefaultBootcamper.peakFlexRank,
           peakFlexLP: existingDefaultBootcamper.peakFlexLP,
           peakUpdatedAt: existingDefaultBootcamper.peakUpdatedAt,
-        },
       });
 
       console.log(`✅ Created user reference to default bootcamper (no duplicate workers): ${userReference.summonerName}`);
       console.log(`   Linked ID: ${existingDefaultBootcamper.id} → User bootcamper ID: ${userReference.id}`);
 
-      return NextResponse.json(userReference, { status: 201 });
+      return NextResponse.json(serializeBootcamperImage(userReference), { status: 201 });
     }
 
     // Create bootcamper in database
@@ -306,9 +303,7 @@ export async function POST(request: NextRequest) {
       isDefault: isDefaultBootcamper, // Set based on permissions and listType
     };
 
-    const bootcamper = await prisma.bootcamper.create({
-      data: bootcamperData,
-    });
+    const bootcamper = await bootcamperStore.create(bootcamperData);
 
     console.log('Created bootcamper:', { 
       id: bootcamper.id, 
@@ -320,7 +315,7 @@ export async function POST(request: NextRequest) {
     // This happens within 10 seconds of creation, then checks every 2 minutes
     console.log(`✅ Bootcamper created. Worker process will pick it up within 10 seconds.`);
 
-    return NextResponse.json(bootcamper, { status: 201 });
+    return NextResponse.json(serializeBootcamperImage(bootcamper), { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -337,311 +332,4 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    const session = await auth();
-    const { searchParams } = new URL(request.url);
-    const status = searchParams.get('status');
-    const role = searchParams.get('role');
-    const region = searchParams.get('region');
-    const listType = searchParams.get('listType'); // 'default' or 'user'
-
-    const where: Record<string, unknown> = {};
-    if (status) where.status = status as 'idle' | 'in_game';
-    if (role) where.role = role as 'pro' | 'streamer' | 'rookie';
-    if (region) where.region = region;
-
-    // Determine which bootcampers to show
-    console.log('GET /api/bootcampers - Query params:', { listType, status, role, region });
-    console.log('Session user:', { id: session?.user?.id, isAdmin: session?.user?.isAdmin });
-    
-    if (session?.user) {
-      // Authenticated user
-      if (listType === 'default' || !listType) {
-        // Show default bootcampers (admin-created)
-        where.isDefault = true;
-        console.log('Fetching default bootcampers (isDefault = true)');
-      } else if (listType === 'user') {
-        // Return user's personal list via association table
-        console.log('Fetching user bootcampers (via associations) for userId:', session.user.id);
-
-        type UserBootcamperAssoc = {
-          id: string;
-          nameOverride?: string | null;
-          startDate: Date;
-          plannedEndDate?: Date | null;
-          bootcamper: Record<string, unknown>;
-        };
-
-        let associations: UserBootcamperAssoc[];
-        try {
-          associations = await prisma.userBootcamper.findMany({
-            where: { userId: session.user.id },
-            include: {
-            bootcamper: {
-              select: {
-                id: true,
-                riotId: true,
-                summonerName: true,
-                summonerId: true,
-                puuid: true,
-                region: true,
-                twitchLogin: true,
-                twitchUserId: true,
-                role: true,
-                startDate: true,
-                plannedEndDate: true,
-                actualEndDate: true,
-                status: true,
-                lastGameId: true,
-                createdAt: true,
-                updatedAt: true,
-                name: true,
-                isDefault: true,
-                userId: true,
-                peakSoloTier: true,
-                peakSoloRank: true,
-                peakSoloLP: true,
-                peakFlexTier: true,
-                peakFlexRank: true,
-                peakFlexLP: true,
-                peakUpdatedAt: true,
-                currentSoloTier: true,
-                currentSoloRank: true,
-                currentSoloLP: true,
-                currentSoloWins: true,
-                currentSoloLosses: true,
-                currentFlexTier: true,
-                currentFlexRank: true,
-                currentFlexLP: true,
-                currentFlexWins: true,
-                currentFlexLosses: true,
-                rankUpdatedAt: true,
-                linkedToDefaultId: true,
-                games: {
-                  where: { status: { in: ['live', 'in_progress'] } },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-                twitchStreams: {
-                  where: { live: true },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-              }
-            }
-          },
-        });
-
-        const userBootcampers = associations.map((a: UserBootcamperAssoc) => {
-          const b = a.bootcamper as Record<string, unknown>;
-          const isDefault = Boolean(b['isDefault']);
-          const bootId = typeof b['id'] === 'string' ? (b['id'] as string) : null;
-          return {
-            ...b,
-            name: a.nameOverride || (b['name'] as string | null),
-            startDate: a.startDate.toISOString(),
-            plannedEndDate: a.plannedEndDate ? a.plannedEndDate.toISOString() : null,
-            isDefault: false,
-            userId: session.user.id,
-            userAssociationId: a.id,
-            linkedToDefaultId: isDefault ? bootId : null,
-          };
-        });
-
-        return NextResponse.json(userBootcampers);
-        } catch (err: unknown) {
-          const maybeErr = err as { code?: string; message?: unknown } | undefined;
-          if (maybeErr?.code === 'P2021' || (maybeErr?.message && String(maybeErr.message).includes('user_bootcampers'))) {
-            console.warn('user_bootcampers table not found, falling back to legacy user bootcamper query');
-            const fallbackBootcampers = await prisma.bootcamper.findMany({
-              where: { userId: session.user.id, isDefault: false },
-              select: {
-                id: true,
-                riotId: true,
-                summonerName: true,
-                summonerId: true,
-                puuid: true,
-                region: true,
-                twitchLogin: true,
-                twitchUserId: true,
-                role: true,
-                startDate: true,
-                plannedEndDate: true,
-                actualEndDate: true,
-                status: true,
-                lastGameId: true,
-                createdAt: true,
-                updatedAt: true,
-                name: true,
-                isDefault: true,
-                userId: true,
-                peakSoloTier: true,
-                peakSoloRank: true,
-                peakSoloLP: true,
-                peakFlexTier: true,
-                peakFlexRank: true,
-                peakFlexLP: true,
-                peakUpdatedAt: true,
-                currentSoloTier: true,
-                currentSoloRank: true,
-                currentSoloLP: true,
-                currentSoloWins: true,
-                currentSoloLosses: true,
-                currentFlexTier: true,
-                currentFlexRank: true,
-                currentFlexLP: true,
-                currentFlexWins: true,
-                currentFlexLosses: true,
-                rankUpdatedAt: true,
-                linkedToDefaultId: true,
-                games: {
-                  where: { status: { in: ['live', 'in_progress'] } },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-                twitchStreams: {
-                  where: { live: true },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-              }
-            });
-
-            return NextResponse.json(fallbackBootcampers.map(b => ({
-              ...b,
-              userAssociationId: null,
-            })));
-          }
-
-          throw err;
-        }
-      }
-    } else {
-      // Unauthenticated user - only show default bootcampers
-      where.isDefault = true;
-      console.log('Unauthenticated user - fetching default bootcampers');
-    }
-
-    console.log('Final where clause:', where);
-
-    const bootcampers = await prisma.bootcamper.findMany({
-      where,
-      select: {
-        id: true,
-        riotId: true,
-        summonerName: true,
-        summonerId: true,
-        puuid: true,
-        region: true,
-        twitchLogin: true,
-        twitchUserId: true,
-        // Exclude twitchProfileImage - only needed for leaderboard
-        role: true,
-        startDate: true,
-        plannedEndDate: true,
-        actualEndDate: true,
-        status: true,
-        lastGameId: true,
-        createdAt: true,
-        updatedAt: true,
-        name: true,
-        isDefault: true,
-        userId: true,
-        peakSoloTier: true,
-        peakSoloRank: true,
-        peakSoloLP: true,
-        peakFlexTier: true,
-        peakFlexRank: true,
-        peakFlexLP: true,
-        peakUpdatedAt: true,
-        currentSoloTier: true,
-        currentSoloRank: true,
-        currentSoloLP: true,
-        currentSoloWins: true,
-        currentSoloLosses: true,
-        currentFlexTier: true,
-        currentFlexRank: true,
-        currentFlexLP: true,
-        currentFlexWins: true,
-        currentFlexLosses: true,
-        rankUpdatedAt: true,
-        linkedToDefaultId: true,
-        games: {
-          where: { 
-            status: { 
-              in: ['live', 'in_progress'] // Support both old and new status values
-            } 
-          },
-          orderBy: { startedAt: 'desc' },
-          take: 1,
-        },
-        twitchStreams: {
-          where: { live: true },
-          orderBy: { startedAt: 'desc' },
-          take: 1,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const enrichedBootcampers = await Promise.all(
-      bootcampers.map(async (bootcamper) => {
-        if (bootcamper.linkedToDefaultId) {
-          try {
-            const defaultBoot = await prisma.bootcamper.findUnique({
-              where: { id: bootcamper.linkedToDefaultId },
-              select: {
-                games: {
-                  where: { status: { in: ['live', 'in_progress'] } },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-                twitchStreams: {
-                  where: { live: true },
-                  orderBy: { startedAt: 'desc' },
-                  take: 1,
-                },
-                status: true,
-                lastGameId: true,
-                twitchLogin: true,
-                twitchUserId: true,
-                puuid: true,
-                riotId: true,
-                summonerName: true,
-                name: true,
-              },
-            });
-
-            return {
-              ...bootcamper,
-              games: defaultBoot?.games || [],
-              twitchStreams: defaultBoot?.twitchStreams || [],
-              status: defaultBoot?.status ?? bootcamper.status,
-              lastGameId: defaultBoot?.lastGameId ?? bootcamper.lastGameId,
-              summonerName: bootcamper.summonerName || (defaultBoot?.summonerName ?? bootcamper.summonerName),
-              riotId: bootcamper.riotId || (defaultBoot?.riotId ?? bootcamper.riotId),
-              puuid: bootcamper.puuid || (defaultBoot?.puuid ?? bootcamper.puuid),
-              twitchLogin: bootcamper.twitchLogin || (defaultBoot?.twitchLogin ?? bootcamper.twitchLogin),
-              twitchUserId: bootcamper.twitchUserId || (defaultBoot?.twitchUserId ?? bootcamper.twitchUserId),
-            };
-          } catch (err) {
-            console.error('Error enriching user bootcamper from default:', err);
-            // fallback to original object
-            return bootcamper;
-          }
-        }
-
-        return bootcamper;
-      })
-    );
-
-    return NextResponse.json(enrichedBootcampers);
-  } catch (error) {
-    console.error('Error fetching bootcampers:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch bootcampers' },
-      { status: 500 }
-    );
-  }
-}
+export { GET } from './roster-get';

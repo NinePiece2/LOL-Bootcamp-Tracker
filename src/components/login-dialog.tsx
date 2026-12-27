@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { signIn } from 'next-auth/react';
+import { authClient } from '@/lib/auth-client';
 import { useRouter } from 'next/navigation';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -27,13 +27,11 @@ export function LoginDialog({ open, onOpenChange, onSwitchToRegister }: LoginDia
     setLoading(true);
 
     try {
-      const result = await signIn('credentials', {
-        identifier,
-        password,
-        redirect: false,
-      });
+      const result = identifier.includes('@')
+        ? await authClient.signIn.email({ email: identifier, password })
+        : await authClient.signIn.username({ username: identifier, password });
 
-      if (result?.error) {
+      if (result.error) {
         setError('Invalid username/email or password');
       } else {
         onOpenChange(false);
@@ -61,6 +59,7 @@ export function LoginDialog({ open, onOpenChange, onSwitchToRegister }: LoginDia
             <Input
               id="identifier"
               type="text"
+              autoComplete="username"
               placeholder="username or email@example.com"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
@@ -72,6 +71,7 @@ export function LoginDialog({ open, onOpenChange, onSwitchToRegister }: LoginDia
             <Input
               id="password"
               type="password"
+              autoComplete="current-password"
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -79,7 +79,7 @@ export function LoginDialog({ open, onOpenChange, onSwitchToRegister }: LoginDia
             />
           </div>
           {error && (
-            <p className="text-sm text-red-500">{error}</p>
+            <p role="alert" className="text-sm text-red-500">{error}</p>
           )}
           <div className="flex flex-col gap-3">
             <Button

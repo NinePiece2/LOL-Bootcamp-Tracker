@@ -1,62 +1,24 @@
-# Starting the Workers
+# Starting the worker
 
-## ⚠️ IMPORTANT: Workers Must Run Separately
+The Go worker runs separately from Next.js and uses BullMQ's PostgreSQL
+backend. It checks spectator games, Riot names and ranks, Twitch streams and
+champion playrates. Finished games enqueue delayed match and rank updates
+through a transactional outbox.
 
-The LoL KR Bootcamp Tracker uses **background workers** to:
-- Poll Riot's Spectator API for live games
-- Fetch rank data for all players in games
-- Update match data every 60 seconds
+After preparing a new database and queue schema as described in
+[Database migration](./MIGRATION.md), run:
 
-**The workers DO NOT start with `npm run dev`** - you must run them in a separate terminal!
-
-## Quick Start
-
-### Terminal 1: Next.js Development Server
-```bash
-npm run dev
-```
-
-### Terminal 2: Background Workers
 ```bash
 npm run workers
 ```
 
-## What the Workers Do
+The worker reads `.env` from the repository root when run locally. It requires
+`DATABASE_URL`, `RIOT_API_KEY`, `TWITCH_CLIENT_ID`, and
+`TWITCH_CLIENT_SECRET`. Set `BULLMQ_SCHEMA` if the queue does not use the
+default `bullmq` schema. Run one worker replica per Riot API key: its rate
+limiter is process-local and is not shared with the web application.
 
-When running, you'll see logs like:
-```
-🚀 Starting League Bootcamp Tracker Workers...
-✅ Workers started successfully
-📊 Polling for live games every 60 seconds
-Press Ctrl+C to stop
-
-🎮 Game started for Jankos (ID: 7849820160)
-📊 Enriching 10 participants with rank data...
-Fetching rank for PlayerName (summonerId: xyz...)
-✅ Enriched participant PlayerName: { rank: 'DIAMOND I', tier: 'DIAMOND', division: 'I', LP: 50 }
-```
-
-## Troubleshooting
-
-### Workers Not Fetching Ranks
-- Check for error messages like `❌ Failed to fetch rank`
-- Verify your Riot API key is valid (dev keys expire after 24 hours)
-- Check if you're hitting rate limits (429 errors)
-
-### Workers Not Starting
-- Ensure Redis is running: `redis-cli ping` (should return `PONG`)
-- Check `.env` file has valid `REDIS_URL` and `RIOT_API_KEY`
-
-### No Live Game Updates
-- Workers poll every 30 seconds
-- Games only appear when bootcampers are actually in a match
-- Check worker logs for spectator API errors
-
-## Environment Requirements
-
-Make sure your `.env` file contains:
-```
-DATABASE_URL="postgresql://..."
-REDIS_URL="redis://localhost:6379"
-RIOT_API_KEY="RGAPI-..."
-```
+For tests, run `cd worker && go test ./...`. Setting `DATABASE_URL` enables
+integration tests that create and remove isolated temporary schemas without
+applying the application baseline. The PR workflow also checks Go formatting,
+vet, race-enabled tests, and the worker build.

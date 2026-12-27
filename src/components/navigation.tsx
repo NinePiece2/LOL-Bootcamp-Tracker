@@ -3,27 +3,67 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { useSession } from 'next-auth/react';
+import { useSession } from '@/lib/auth-client';
+import { motion, useReducedMotion } from 'framer-motion';
+import { LayoutDashboard, Trophy, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { UserMenu } from './user-menu';
 import { LoginDialog } from './login-dialog';
 import { RegisterDialog } from './register-dialog';
 import { Button } from './ui/button';
 
+const links = [
+  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/roster', label: 'Roster', icon: Users, requiresAuth: true },
+  { href: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+];
+
+export function PrimaryNavigationLinks({
+  pathname,
+  authenticated,
+  location,
+}: {
+  pathname: string | null;
+  authenticated: boolean;
+  location: 'desktop' | 'mobile';
+}) {
+  const reduceMotion = useReducedMotion();
+  const visibleLinks = links.filter(link => !link.requiresAuth || authenticated);
+  return visibleLinks.map((link) => {
+    const active = pathname === link.href;
+    const Icon = link.icon;
+    return (
+      <Link
+        key={link.href}
+        href={link.href}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'relative flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 sm:px-3',
+          location === 'mobile' && 'flex-1',
+          active ? 'bg-gray-800/60 text-white' : 'text-gray-400 hover:bg-gray-800/40 hover:text-white',
+        )}
+      >
+        <Icon aria-hidden="true" className="hidden size-4 shrink-0 min-[400px]:block" />
+        <span>{link.label}</span>
+        {active && (
+          <motion.span
+            aria-hidden="true"
+            layoutId={reduceMotion ? undefined : `navigation-indicator-${location}`}
+            initial={false}
+            transition={{ duration: reduceMotion ? 0 : 0.2 }}
+            className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-emerald-400"
+          />
+        )}
+      </Link>
+    );
+  });
+}
+
 export function Navigation() {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  const links = [
-    { href: '/', label: 'Dashboard' },
-    { href: '/roster', label: 'Roster', requiresAuth: true },
-    { href: '/leaderboard', label: 'Leaderboard' },
-  ];
-
-  const visibleLinks = links.filter(link => !link.requiresAuth || session?.user);
-
   const handleSwitchToRegister = () => {
     setShowLogin(false);
     setShowRegister(true);
@@ -36,7 +76,7 @@ export function Navigation() {
 
   return (
     <>
-      <nav className="sticky top-0 z-50 border-b border-gray-800/50 bg-black/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-50 border-b border-gray-800/50 bg-black/80 backdrop-blur-xl">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-16 items-center justify-between">
             <div className="flex items-center gap-8">
@@ -44,29 +84,14 @@ export function Navigation() {
                 <div className="h-8 w-8 rounded-full bg-gradient-to-br from-emerald-500 to-emerald-400 flex items-center justify-center">
                   <span className="text-xs font-bold text-black">TKR</span>
                 </div>
-                <span className="text-lg font-semibold tracking-tight">
+                <span className="hidden text-lg font-semibold tracking-tight min-[380px]:inline">
                   LoL Bootcamp
                 </span>
+                <span className="sr-only min-[380px]:hidden">LoL Bootcamp</span>
               </Link>
-              <div className="hidden md:flex items-center gap-1">
-                {visibleLinks.map((link) => (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    className={cn(
-                      'relative px-4 py-2 text-sm font-medium transition-all duration-200 rounded-lg',
-                      pathname === link.href
-                        ? 'text-white bg-gray-800/60'
-                        : 'text-gray-400 hover:text-white hover:bg-gray-800/40'
-                    )}
-                  >
-                    {link.label}
-                    {pathname === link.href && (
-                      <div className="absolute inset-x-1 -bottom-px h-px bg-gradient-to-r from-emerald-500 to-emerald-400" />
-                    )}
-                  </Link>
-                ))}
-              </div>
+              <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
+                <PrimaryNavigationLinks pathname={pathname} authenticated={!!session?.user} location="desktop" />
+              </nav>
             </div>
             <div className="flex items-center gap-4">
               {session?.user ? (
@@ -90,8 +115,11 @@ export function Navigation() {
               )}
             </div>
           </div>
+          <nav aria-label="Primary navigation" className="flex items-center gap-1 pb-2 md:hidden">
+            <PrimaryNavigationLinks pathname={pathname} authenticated={!!session?.user} location="mobile" />
+          </nav>
         </div>
-      </nav>
+      </header>
 
       <LoginDialog
         open={showLogin}

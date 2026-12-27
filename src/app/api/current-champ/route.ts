@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { currentGameStore } from '@/lib/db';
 import { getChampionNameById } from '@/lib/utils';
 
 export async function GET(request: Request) {
@@ -20,37 +20,28 @@ export async function GET(request: Request) {
       summonerName?: string;
     };
 
-    const findGameByBootcamperId = async (id: string) =>
-      prisma.game.findFirst({
-        where: { bootcamperId: id, status: { in: ['live', 'in_progress'] } },
-        orderBy: { startedAt: 'desc' },
-      });
-
     let gameRecord = null;
 
     if (bootcamperId) {
       // First try to get game directly
-      gameRecord = await findGameByBootcamperId(bootcamperId);
+      gameRecord = await currentGameStore.findActiveGame(bootcamperId);
       
       // If no game found and this might be a user reference, check linked default bootcamper
       if (!gameRecord) {
-        const bootcamper = await prisma.bootcamper.findUnique({
-          where: { id: bootcamperId },
-          select: { linkedToDefaultId: true, puuid: true }
-        });
+        const bootcamper = await currentGameStore.findBootcamperById(bootcamperId);
         
         if (bootcamper?.linkedToDefaultId) {
-          gameRecord = await findGameByBootcamperId(bootcamper.linkedToDefaultId);
+          gameRecord = await currentGameStore.findActiveGame(bootcamper.linkedToDefaultId);
         }
       }
     } else if (puuid) {
       // Resolve bootcamper by puuid and query by bootcamperId
-      const bc = await prisma.bootcamper.findFirst({ where: { puuid } });
+      const bc = await currentGameStore.findBootcamperByPuuid(puuid);
       if (bc) {
-        gameRecord = await findGameByBootcamperId(bc.id);
+        gameRecord = await currentGameStore.findActiveGame(bc.id);
         
         if (!gameRecord && bc.linkedToDefaultId) {
-          gameRecord = await findGameByBootcamperId(bc.linkedToDefaultId);
+          gameRecord = await currentGameStore.findActiveGame(bc.linkedToDefaultId);
         }
       }
     }
@@ -68,7 +59,7 @@ export async function GET(request: Request) {
     }
 
     if (!participant && bootcamperId && matchData.participants) {
-      const bc = await prisma.bootcamper.findUnique({ where: { id: bootcamperId } });
+      const bc = await currentGameStore.findBootcamperById(bootcamperId);
       if (bc) participant = matchData.participants.find((p) => p.puuid === bc.puuid || p.summonerName === bc.summonerName);
     }
 

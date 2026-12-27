@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { trackingStore } from '@/lib/db';
 import { getRiotClient } from '@/lib/riot-api';
 import { RiotRegion, REGION_TO_PLATFORM } from '@/lib/types';
 import { auth } from '@/lib/auth';
@@ -21,11 +21,7 @@ export async function POST() {
     const riotClient = getRiotClient();
     
     // Get all active bootcampers with PUUID
-    const bootcampers = await prisma.bootcamper.findMany({
-      where: {
-        puuid: { not: '' },
-      },
-    });
+    const bootcampers = await trackingStore.findPlayersWithPuuid();
 
     const updates: Array<{
       id: string;
@@ -50,14 +46,7 @@ export async function POST() {
         // Check if the name has changed
         if (currentSummonerName !== bootcamper.summonerName || currentRiotId !== bootcamper.riotId) {
           // Update the database with the new name
-          await prisma.bootcamper.update({
-            where: { id: bootcamper.id },
-            data: {
-              summonerName: currentSummonerName,
-              riotId: currentRiotId,
-              updatedAt: new Date(),
-            },
-          });
+          await trackingStore.updatePlayerName(bootcamper.id, currentSummonerName, currentRiotId);
           
           updates.push({
             id: bootcamper.id,

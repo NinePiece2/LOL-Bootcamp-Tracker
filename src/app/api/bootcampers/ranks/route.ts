@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { rankStore } from '@/lib/db';
 import { auth } from '@/lib/auth';
 import sharp from 'sharp';
 
@@ -50,110 +50,17 @@ export async function GET(request: NextRequest) {
     const session = await auth();
     const { searchParams } = new URL(request.url);
     const listType = searchParams.get('listType');
-
-    const where: Record<string, unknown> = {
-      startDate: { lte: new Date() },
-      OR: [
-        { plannedEndDate: { gte: new Date() } },
-        { actualEndDate: { gte: new Date() } },
-      ],
-    };
-
-    // Apply list filtering
-    if (session?.user) {
-      if (listType === 'default' || !listType) {
-        where.isDefault = true;
-      }
-      // If listType === 'user', we'll use the association table below and return early
-    } else {
-      where.isDefault = true;
+    if (listType && listType !== 'default' && listType !== 'user') {
+      return NextResponse.json({ error: 'Invalid list type' }, { status: 400 });
     }
 
     // If the user requested their personal list, prefer the association table
     if (session?.user && listType === 'user') {
       // Fetch associations and include canonical bootcamper data (including rank fields and images)
-      const associations = await prisma.userBootcamper.findMany({
-        where: { userId: session.user.id },
-        include: {
-          bootcamper: {
-            select: {
-              id: true,
-              riotId: true,
-              summonerName: true,
-              name: true,
-              summonerId: true,
-              puuid: true,
-              region: true,
-              twitchLogin: true,
-              twitchUserId: true,
-              twitchProfileImage: true,
-              role: true,
-              startDate: true,
-              plannedEndDate: true,
-              actualEndDate: true,
-              status: true,
-              peakSoloTier: true,
-              peakSoloRank: true,
-              peakSoloLP: true,
-              peakFlexTier: true,
-              peakFlexRank: true,
-              peakFlexLP: true,
-              peakUpdatedAt: true,
-              currentSoloTier: true,
-              currentSoloRank: true,
-              currentSoloLP: true,
-              currentSoloWins: true,
-              currentSoloLosses: true,
-              currentFlexTier: true,
-              currentFlexRank: true,
-              currentFlexLP: true,
-              currentFlexWins: true,
-              currentFlexLosses: true,
-              rankUpdatedAt: true,
-              linkedToDefaultId: true,
-              _count: {
-                select: {
-                  games: {
-                    where: { status: 'completed' }
-                  }
-                }
-              }
-            }
-          }
-        }
-      });
-
-      type CanonicalBoot = {
-        id: string;
-        riotId?: string | null;
-        summonerName: string;
-        name?: string | null;
-        region: string;
-        twitchLogin?: string | null;
-        twitchProfileImage?: Uint8Array | null;
-        role?: string | null;
-        status: string;
-        currentSoloTier?: string | null;
-        currentSoloRank?: string | null;
-        currentSoloLP?: number | null;
-        currentSoloWins?: number | null;
-        currentSoloLosses?: number | null;
-        currentFlexTier?: string | null;
-        currentFlexRank?: string | null;
-        currentFlexLP?: number | null;
-        currentFlexWins?: number | null;
-        currentFlexLosses?: number | null;
-        peakSoloTier?: string | null;
-        peakSoloRank?: string | null;
-        peakSoloLP?: number | null;
-        peakFlexTier?: string | null;
-        peakFlexRank?: string | null;
-        peakFlexLP?: number | null;
-        _count?: { games?: number };
-      };
+      const associations = await rankStore.findForUser(session.user.id);
 
       const ranksDataPromises = associations.map(async (assoc) => {
-        const b = assoc.bootcamper as CanonicalBoot;
+        const b = assoc.bootcamper;
 
         const gamesPlayed = b._count?.games || 0;
 
@@ -181,7 +88,7 @@ export async function GET(request: NextRequest) {
 
         let compressedImage: string | null = null;
         if (b.twitchProfileImage) {
-          compressedImage = await compressProfileImage(b.twitchProfileImage as unknown as Uint8Array, assoc.id);
+          compressedImage = await compressProfileImage(b.twitchProfileImage, assoc.id);
         }
 
         return {
@@ -192,7 +99,7 @@ export async function GET(request: NextRequest) {
           region: b.region,
           role: b.role,
           status: b.status,
-          twitchIsLive: !!(await prisma.twitchStream.findFirst({ where: { bootcamperId: b.id, live: true } })),
+          twitchIsLive: await rankStore.isLive(b.id),
           twitchLogin: b.twitchLogin,
           twitchProfileImage: compressedImage,
           gamesPlayed,
@@ -242,69 +149,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(ranksData);
     }
 
-    const bootcampers = await prisma.bootcamper.findMany({
-      where,
-      select: {
-        id: true,
-        riotId: true,
-        summonerName: true,
-        name: true,
-        summonerId: true,
-        puuid: true,
-        region: true,
-        twitchLogin: true,
-        twitchUserId: true,
-        twitchProfileImage: true,
-        role: true,
-        startDate: true,
-        plannedEndDate: true,
-        actualEndDate: true,
-        status: true,
-        peakSoloTier: true,
-        peakSoloRank: true,
-        peakSoloLP: true,
-        peakFlexTier: true,
-        peakFlexRank: true,
-        peakFlexLP: true,
-        peakUpdatedAt: true,
-        currentSoloTier: true,
-        currentSoloRank: true,
-        currentSoloLP: true,
-        currentSoloWins: true,
-        currentSoloLosses: true,
-        currentFlexTier: true,
-        currentFlexRank: true,
-        currentFlexLP: true,
-        currentFlexWins: true,
-        currentFlexLosses: true,
-        rankUpdatedAt: true,
-        linkedToDefaultId: true,
-        _count: {
-          select: {
-            games: {
-              where: { status: 'completed' }
-            }
-          }
-        }
-      },
-    });
+    const bootcampers = await rankStore.findDefaults(new Date());
 
     // Process images in parallel for better performance and get game counts for user references
     const ranksDataPromises = bootcampers.map(async (bootcamper) => {
       let gamesPlayed = bootcamper._count.games;
       if (bootcamper.linkedToDefaultId && gamesPlayed === 0) {
-        const defaultBootcamper = await prisma.bootcamper.findUnique({
-          where: { id: bootcamper.linkedToDefaultId },
-          select: {
-            _count: {
-              select: {
-                games: {
-                  where: { status: 'completed' }
-                }
-              }
-            }
-          }
-        });
+        const defaultBootcamper = await rankStore.findCompletedCount(bootcamper.linkedToDefaultId);
         gamesPlayed = defaultBootcamper?._count.games || 0;
       }
 
@@ -345,7 +196,7 @@ export async function GET(request: NextRequest) {
         region: bootcamper.region,
         role: bootcamper.role,
         status: bootcamper.status,
-        twitchIsLive: !!(await prisma.twitchStream.findFirst({ where: { bootcamperId: bootcamper.id, live: true } })),
+        twitchIsLive: await rankStore.isLive(bootcamper.id),
         twitchLogin: bootcamper.twitchLogin,
         twitchProfileImage: compressedImage,
         gamesPlayed: gamesPlayed,

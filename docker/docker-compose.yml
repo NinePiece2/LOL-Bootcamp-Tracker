@@ -1,43 +1,21 @@
 services:
-  postgres:
-    image: postgres:15
-    container_name: postgres
-    restart: always
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-    networks:
-      - app-network
-
-  redis:
-    image: redis:8
-    container_name: redis
-    command: ["redis-server", "--appendonly", "yes"]
-    restart: always
-    volumes:
-      - redisdata:/data
-    ports:
-      - "6379:6379"
-    networks:
-      - app-network
-
   migrate:
     image: ninepiece2/lol-bootcamp-tracker:migrate
-    container_name: lol-bootcamp-migrate
-    depends_on:
-      - postgres
+    profiles: ["tools"]
     environment:
       DATABASE_URL: ${DATABASE_URL}
-      DB_HOST: postgres
-      DB_PORT: 5432
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      NODE_ENV: production
-    command: ["sh", "-c", "./migrate.sh"]
+      ALLOW_INITIAL_SCHEMA_MIGRATION: ${ALLOW_INITIAL_SCHEMA_MIGRATION:-false}
+    restart: "no"
+    networks:
+      - app-network
+
+  queue-migrate:
+    image: ninepiece2/lol-bootcamp-tracker:worker
+    profiles: ["tools"]
+    command: ["migrate-queue"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      BULLMQ_SCHEMA: ${BULLMQ_SCHEMA:-bullmq}
     restart: "no"
     networks:
       - app-network
@@ -46,18 +24,11 @@ services:
     image: ninepiece2/lol-bootcamp-tracker:latest
     container_name: lol-bootcamp-ui
     restart: always
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      redis:
-        condition: service_started
     environment:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      NEXTAUTH_URL: ${NEXTAUTH_URL}
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
-      AUTH_SECRET: ${AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       RIOT_API_KEY: ${RIOT_API_KEY}
       TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID}
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET}
@@ -69,24 +40,15 @@ services:
       - app-network
 
   worker:
-    image: ninepiece2/lol-bootcamp-tracker:latest
+    image: ninepiece2/lol-bootcamp-tracker:worker
     container_name: lol-bootcamp-worker
-    command: ["tsx", "workers.ts"]
     restart: always
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      redis:
-        condition: service_started
     environment:
-      NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
+      BULLMQ_SCHEMA: ${BULLMQ_SCHEMA:-bullmq}
       RIOT_API_KEY: ${RIOT_API_KEY}
       TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID}
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET}
-      TWITCH_EVENTSUB_SECRET: ${TWITCH_EVENTSUB_SECRET}
-      TWITCH_CALLBACK_URL: ${TWITCH_CALLBACK_URL}
     networks:
       - app-network
 
@@ -104,10 +66,6 @@ services:
       - ./certs:/etc/ssl/certs:ro
     networks:
       - app-network
-
-volumes:
-  pgdata:
-  redisdata:
 
 networks:
   app-network:

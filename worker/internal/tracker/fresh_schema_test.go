@@ -1,0 +1,157 @@
+package tracker
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	bullmq "github.com/taskforcesh/bullmq-go"
+	"github.com/taskforcesh/bullmq-go/postgresbackend"
+)
+
+// This test is run only against a database created and destroyed by the
+// migration integration test, never against the development database.
+func TestFreshApplicationSchema(t *testing.T) {
+	rawURL := os.Getenv("WORKER_FRESH_DATABASE_URL")
+	if rawURL == "" {
+		t.Skip("WORKER_FRESH_DATABASE_URL requires a disposable migrated database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	config, queueURL, err := DatabaseConfig(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM bootcampers").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("test requires an empty migrated database: count=%d, err=%v", count, err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO bootcampers (id, puuid, region, summoner_name, start_date, planned_end_date,
+		                         is_default, twitch_login, twitch_user_id)
+		VALUES ('canonical-test', 'puuid-test', 'kr', 'Before', current_date, current_date, true, 'login', 'user');
+		INSERT INTO bootcampers (id, puuid, region, summoner_name, start_date, planned_end_date, linked_to_default_id)
+		VALUES ('reference-test', 'puuid-test', 'kr', 'Before', current_date, current_date, 'canonical-test')
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offline atomic.Bool
+	var spectatorCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/spectator/"):
+			spectatorCalls.Add(1)
+			if offline.Load() {
+				http.NotFound(w, r)
+			} else {
+				w.Write([]byte(`{"gameId":123,"gameStartTime":1700000000000,"participants":[{"puuid":"participant","teamId":100,"spell1Id":11,"championId":1}]}`))
+			}
+		case strings.Contains(r.URL.Path, "/league/"):
+			w.Write([]byte(`[{"queueType":"RANKED_SOLO_5x5","tier":"GOLD","rank":"I","leaguePoints":21,"wins":3,"losses":2}]`))
+		case strings.Contains(r.URL.Path, "/account/"):
+			w.Write([]byte(`{"gameName":"After","tagLine":"KR"}`))
+		case strings.Contains(r.URL.Path, "/matches/"):
+			w.Write([]byte(`{"metadata":{"matchId":"KR_123"}}`))
+		case r.URL.Path == "/token":
+			w.Write([]byte(`{"access_token":"token","expires_in":3600}`))
+		case r.URL.Path == "/streams":
+			w.Write([]byte(`{"data":[{"id":"stream","title":"Live","started_at":"2026-01-01T00:00:00Z"}]}`))
+		case strings.HasSuffix(r.URL.Path, "champion-summary.json"):
+			w.Write([]byte(`[{"id":1}]`))
+		case strings.HasSuffix(r.URL.Path, ".js"):
+			w.Write([]byte(`"TOP":{"1":0.5},"JUNGLE":{"1":0.1},"MIDDLE":{"1":0.2},"BOTTOM":{"1":0.1},"SUPPORT":{"1":0.1}`))
+		case strings.HasSuffix(r.URL.Path, "content-metadata.json"):
+			w.Write([]byte(`{"version":"16.1.1"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	riot, err := NewRiotClient("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	riot.baseURL, riot.interval = func(string) string { return server.URL }, 0
+	twitch, err := NewTwitchClient("client", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twitch.apiURL, twitch.tokenURL = server.URL, server.URL+"/token"
+	playrates := NewPlayrateClient()
+	playrates.baseURL = server.URL
+	store := NewStore(pool)
+	processor := NewProcessor(store, riot, twitch, playrates)
+	for _, name := range []string{"playrates", "spectator", "name", "rank", "twitch"} {
+		job := &bullmq.Job{Name: name, Data: json.RawMessage(`{"bootcamperId":"canonical-test"}`)}
+		if _, err := processor.Process(ctx, job); err != nil {
+			t.Fatalf("%s job: %v", name, err)
+		}
+	}
+	var name, tier, status, role string
+	if err := pool.QueryRow(ctx, `SELECT summoner_name, current_solo_tier, status FROM bootcampers WHERE id='reference-test'`).
+		Scan(&name, &tier, &status); err != nil || name != "After" || tier != "GOLD" || status != "in_game" {
+		t.Fatalf("reference update = %q %q %q, %v", name, tier, status, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT match_data->'participants'->0->>'inferredRole' FROM games
+		WHERE bootcamper_id='canonical-test' AND riot_game_id='123'`).Scan(&role); err != nil || role != "JUNGLE" {
+		t.Fatalf("spectator role = %q, %v", role, err)
+	}
+	offline.Store(true)
+	job := &bullmq.Job{Name: "spectator", Data: json.RawMessage(`{"bootcamperId":"canonical-test"}`)}
+	if _, err := processor.Process(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := postgresbackend.Migrate(ctx, postgresbackend.Options{ConnString: queueURL, Schema: "worker_test_queue"}); err != nil {
+		t.Fatal(err)
+	}
+	backend := postgresbackend.New(postgresbackend.Options{ConnString: queueURL, Schema: "worker_test_queue", SkipMigrations: true})
+	queue, err := bullmq.NewQueue(QueueName, &bullmq.QueueOptions{Backend: backend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.Close()
+	for range 2 {
+		delivered, err := store.DeliverOutbox(ctx, queue)
+		if err != nil || !delivered {
+			t.Fatalf("deliver outbox = %v, %v", delivered, err)
+		}
+	}
+	if state, err := queue.JobState(ctx, "match-canonical-test-123"); err != nil || state != bullmq.StateDelayed {
+		t.Fatalf("match job state = %s, %v", state, err)
+	}
+	before := spectatorCalls.Load()
+	runCtx, stop := context.WithCancel(ctx)
+	runDone := make(chan error, 1)
+	go func() { runDone <- Run(runCtx, store, queueURL, "worker_test_queue", processor) }()
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	for spectatorCalls.Load() <= before {
+		select {
+		case err := <-runDone:
+			stop()
+			t.Fatalf("worker stopped before processing a scheduled job: %v", err)
+		case <-deadline.C:
+			stop()
+			<-runDone
+			t.Fatal("worker did not process a scheduled spectator job")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	stop()
+	if err := <-runDone; err != nil {
+		t.Fatalf("shut down worker: %v", err)
+	}
+}

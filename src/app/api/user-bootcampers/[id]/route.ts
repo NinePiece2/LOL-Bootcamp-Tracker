@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { bootcamperStore } from '@/lib/db';
 import { auth } from '@/lib/auth';
 
 export async function DELETE(
@@ -15,10 +15,7 @@ export async function DELETE(
     const { id } = await params;
 
     // Find association
-    const assoc = await prisma.userBootcamper.findUnique({
-      where: { id },
-      select: { id: true, userId: true, bootcamperId: true },
-    });
+    const assoc = await bootcamperStore.findAssociation(id);
 
     if (!assoc) {
       return NextResponse.json({ error: 'Association not found' }, { status: 404 });
@@ -29,7 +26,7 @@ export async function DELETE(
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    await prisma.userBootcamper.delete({ where: { id } });
+    await bootcamperStore.deleteAssociation(id);
 
     return NextResponse.json({ success: true });
   } catch (err) {

@@ -43,9 +43,15 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-black text-white min-h-screen`}
       >
+        <a
+          href="#main-content"
+          className="sr-only fixed left-4 top-4 z-[100] rounded-md bg-white px-4 py-2 text-black focus:not-sr-only"
+        >
+          Skip to content
+        </a>
         <Providers>
           <Navigation />
-          <main className="min-h-screen">
+          <main id="main-content" tabIndex={-1} className="min-h-screen">
             {children}
           </main>
         </Providers>
