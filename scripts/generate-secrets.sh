@@ -1,15 +1,15 @@
 #!/bin/bash
 
 # Script to generate secure secrets
-# - 128 bytes (1024-bit) for NextAuth
+# - 128 bytes (1024-bit) for Better Auth
 # - 64 bytes (512-bit) for Twitch EventSub
 
 echo "🔐 Generating Secure Secrets"
 echo "===================================="
 echo ""
 
-# Function to generate NextAuth secret (128 bytes)
-generate_nextauth_secret() {
+# Function to generate Better Auth secret (128 bytes)
+generate_auth_secret() {
     openssl rand -base64 128
 }
 
@@ -19,8 +19,8 @@ generate_twitch_secret() {
 }
 
 # Generate secrets
-echo "1️⃣  AUTH_SECRET / NEXTAUTH_SECRET (128 bytes):"
-AUTH_SECRET=$(generate_nextauth_secret)
+echo "1️⃣  BETTER_AUTH_SECRET (128 bytes):"
+AUTH_SECRET=$(generate_auth_secret)
 echo "   $AUTH_SECRET"
 echo ""
 
@@ -38,13 +38,12 @@ echo "===================================="
 echo "✅ Secrets generated successfully!"
 echo ""
 echo "💡 Usage Tips:"
-echo "   - NextAuth secret is 128 bytes (1024-bit) base64 encoded"
+echo "   - Better Auth secret is 128 bytes (1024-bit) base64 encoded"
 echo "   - Twitch secret is 64 bytes (512-bit) base64 encoded"
 echo "   - Copy the secret without any extra whitespace"
 echo "   - Store these securely (password manager, K8s secrets, etc.)"
 echo "   - Never commit these to version control"
 echo ""
 echo "📋 Quick Copy Format:"
-echo "   AUTH_SECRET=$AUTH_SECRET"
-echo "   NEXTAUTH_SECRET=$AUTH_SECRET"
+echo "   BETTER_AUTH_SECRET=$AUTH_SECRET"
 echo "   TWITCH_EVENTSUB_SECRET=$TWITCH_SECRET"

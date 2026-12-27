@@ -11,8 +11,7 @@
     - [1. Clone and Install Dependencies](#1-clone-and-install-dependencies)
     - [2. Configure Environment Variables](#2-configure-environment-variables)
     - [3. Set Up Database](#3-set-up-database)
-    - [4. Start Redis](#4-start-redis)
-    - [5. Run the Application](#5-run-the-application)
+    - [4. Run the Application](#4-run-the-application)
   - [Usage](#usage)
     - [Adding Bootcampers](#adding-bootcampers)
     - [Dashboard Features](#dashboard-features)
@@ -25,7 +24,6 @@
     - [Summoner Name Updates](#summoner-name-updates)
     - [Rate Limiting](#rate-limiting)
   - [Project Structure](#project-structure)
-  - [Syncfusion License](#syncfusion-license)
   - [Deployment](#deployment)
     - [Prerequisites for Production](#prerequisites-for-production)
     - [Deployment Options](#deployment-options)
@@ -48,22 +46,23 @@ Use the Docker Compose or Kubernetes configs given [here](#docker-compose-recomm
 - 🔄 **Auto Name Updates** - Automatically detects and updates summoner name changes using PUUID
 - 🗃️ **PostgreSQL Database** - Persistent storage for bootcampers, games, and stream data
 - ⚡ **Background Workers** - BullMQ-powered job queues for API polling and data processing
-- 🎨 **Modern UI** - Built with Next.js, Tailwind CSS, shadcn/ui, and Syncfusion components
+- 🎨 **Modern UI** - Built with Next.js, Tailwind CSS, and shadcn/ui
 
 ## Tech Stack
 
 - **Framework:** Next.js 16 (App Router)
-- **Database:** PostgreSQL with Prisma ORM
-- **Job Queue:** BullMQ with Redis
-- **UI:** Tailwind CSS, shadcn/ui, Syncfusion
+- **Database:** PostgreSQL with Drizzle ORM
+- **Authentication:** Better Auth with PostgreSQL-backed sessions
+- **Job Queue:** BullMQ with PostgreSQL and a separate Go worker
+- **UI:** Tailwind CSS, shadcn/ui, TanStack Table
 - **APIs:** Riot Games API, Twitch Helix API
 - **Rate Limiting:** Bottleneck.js
 
 ## Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 24 and npm
+- Go 1.26 or newer
 - PostgreSQL database
-- Redis instance
 - Riot Games API key ([Get one here](https://developer.riotgames.com/))
 - Twitch Developer Application ([Create one here](https://dev.twitch.tv/console))
 
@@ -77,13 +76,7 @@ npm install
 
 ### 2. Configure Environment Variables
 
-Copy `.env.example` to `.env` and fill in your credentials:
-
-```bash
-cp .env.example .env
-```
-
-Required environment variables:
+Create a `.env` file with the following values:
 
 ```env
 # Database
@@ -98,58 +91,20 @@ TWITCH_CLIENT_SECRET="your_twitch_client_secret"
 TWITCH_EVENTSUB_SECRET="your_random_secret_string"
 TWITCH_CALLBACK_URL="https://your-domain.com/api/webhooks/twitch"
 
-# Redis
-REDIS_URL="redis://localhost:6379"
-
 # App Settings
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
+BETTER_AUTH_URL="http://localhost:3000"
+BETTER_AUTH_SECRET="<generate-a-unique-secret>"
 ```
 
 ### 3. Set Up Database
 
-Generate Prisma client and run migrations:
+Do not apply the new baseline to an existing database. When ready to reset,
+point `DATABASE_URL` at a **new, empty** PostgreSQL database and follow
+[Database migration](docs/MIGRATION.md). Existing accounts and sessions are
+not migrated; users must register again.
 
-```bash
-npx prisma generate
-npx prisma db push
-```
-
-### 4. Start Redis
-
-**For Development:**
-
-Make sure Redis is running:
-
-```bash
-# Using Docker
-docker run -d -p 6379:6379 redis:alpine
-
-# Or using brew (macOS)
-brew services start redis
-```
-
-**For Production:**
-
-The application supports Redis Sentinel for high availability. When deployed with Kubernetes, the system automatically uses Redis Sentinel configuration.
-
-**Redis Configuration Options:**
-
-The app automatically detects the Redis configuration based on environment variables:
-
-- **Development mode**: Uses direct Redis connection via `REDIS_URL`
-- **Production mode**: Uses Redis Sentinel when `REDIS_SENTINEL_HOSTS` is set
-
-Environment variables:
-```bash
-# Development: Direct connection
-REDIS_URL="redis://localhost:6379"
-
-# Production: Sentinel configuration (overrides REDIS_URL)
-REDIS_SENTINEL_MASTER="mymaster"
-REDIS_SENTINEL_HOSTS="sentinel1:26379,sentinel2:26379,sentinel3:26379"
-```
-
-### 5. Run the Application
+### 4. Run the Application
 
 **Development mode:**
 
@@ -166,6 +121,17 @@ npm run workers
 ```
 
 The app will be available at `http://localhost:3000`
+
+### Tests
+
+Run `npm run test:ui` for UI tests. `npm run test:auth` and `npm run test:ranks`
+use `DATABASE_URL` to create and remove temporary schemas without modifying
+existing tables or applying the Drizzle baseline. Run
+`npm run test:db` only against a disposable PostgreSQL database: it applies the
+Drizzle baseline in an isolated schema. Go tests run with `cd worker && go test
+./...`; with `DATABASE_URL` set they use temporary schemas. `npm run
+test:migrations` requires `DISPOSABLE_DATABASE_ADMIN_URL` with permission to
+create a new temporary database; it applies the baseline only there.
 
 ## Usage
 
@@ -184,7 +150,7 @@ The system will:
 - Automatically fetch summoner data from Riot API
 - Link Twitch account if provided
 - Subscribe to Twitch EventSub for stream notifications
-- Begin polling Spectator API every 30 seconds
+- Begin polling Spectator API every 60 seconds
 
 ### Dashboard Features
 
@@ -195,7 +161,7 @@ The system will:
 - Filterable bootcamper list
 
 **Roster Page (`/roster`):**
-- Searchable and sortable Syncfusion Grid
+- Searchable, sortable, and filterable table
 - Filter by status, role, or region
 - View all bootcampers with their current status
 
@@ -220,7 +186,7 @@ The system will:
 
 ### Game Detection
 
-1. Background worker polls Riot Spectator API every 30 seconds for each active bootcamper
+1. Background worker polls Riot Spectator API every 60 seconds for each active bootcamper
 2. When a game starts:
    - Creates a `Game` record in the database
    - Updates bootcamper status to `in_game`
@@ -261,9 +227,10 @@ The system automatically handles summoner name changes:
 
 ### Rate Limiting
 
-- Riot API calls are rate-limited using Bottleneck.js
-- Default limits: 20 requests/second, respects API headers
-- Configurable per-method and per-app limits
+- The Go worker spaces Riot requests at least 1.2 seconds apart and honors
+  `Retry-After` after rate limits. Run one worker replica per API key.
+- The web process has a separate Bottleneck limiter; it does not share the
+  worker's rate limit.
 
 ## Project Structure
 
@@ -279,48 +246,43 @@ src/
 │   ├── ui/                     # shadcn/ui components
 │   └── add-bootcamper-dialog.tsx
 ├── lib/
-│   ├── db.ts                   # Prisma client
+│   ├── db.ts                   # Drizzle database connection
 │   ├── riot-api.ts             # Riot API client with rate limiting
 │   ├── twitch-api.ts           # Twitch API client
 │   ├── types.ts                # TypeScript type definitions
-│   └── workers.ts              # BullMQ workers
-└── prisma/
-    └── schema.prisma           # Database schema
+│   └── drizzle/                # Database schema and stores
+worker/                         # Go BullMQ worker
+drizzle/                        # Database migrations
 ```
-
-## Syncfusion License
-
-This project uses Syncfusion components which require a license for production use. For development, you can use the free community license. Add your license key in `src/app/roster/page.tsx`:
-
-```typescript
-registerLicense('YOUR_LICENSE_KEY_HERE');
-```
-
-Get a free community license: https://www.syncfusion.com/sales/communitylicense
 
 ## Deployment
 
 ### Prerequisites for Production
 
 1. **PostgreSQL database** (e.g., Supabase, Railway, or self-hosted)
-2. **Redis instance** (e.g., Redis Cloud, Upstash, or self-hosted)
-3. **Publicly accessible URL** for Twitch webhooks
-4. **SSL certificate** (Twitch EventSub requires HTTPS)
-
-<!-- ### Environment Variables
-
-Update production environment variables:
-- `DATABASE_URL` - Your production PostgreSQL connection string
-- `REDIS_URL` - Your production Redis connection string  
-- `TWITCH_CALLBACK_URL` - Your production webhook URL (must be HTTPS)
-- `NEXT_PUBLIC_APP_URL` - Your production app URL -->
+2. **Publicly accessible URL** for Twitch webhooks
+3. **SSL certificate** (Twitch EventSub requires HTTPS)
 
 ### Deployment Options
 
 #### **Kubernetes:**
+The sample expects an external PostgreSQL URL in the `url` key of the
+`lol-bootcamp-database` secret, a Better Auth secret in `lol-bootcamp-auth`,
+API credentials in `lol-bootcamp-api`, and a TLS secret named `ssl-cert`, all
+in the `lol-bootcamp-tracker` namespace. See [migration instructions](docs/MIGRATION.md)
+before deploying. The sample does not delete previously provisioned Redis
+resources from an existing cluster. A TLS private key was previously committed
+in the sample; rotate it if it was ever used.
+
+After preparing the new database and secrets, set the web and worker image
+tags in the sample manifests to the same built commit SHA, then apply them:
+
 ```bash
-kubectl apply -f kubernetes/
+kubectl apply -f Kubernetes/
 ```
+
+The manual deployment workflow updates images only; it does not apply the
+manifests or migrate the database.
 
 #### **Docker Compose (recommended):**
 (Assuming you have docker and docker compose installed)
@@ -329,7 +291,9 @@ kubectl apply -f kubernetes/
 3. Make SSL certificates for nginx `mkdir certs & openssl req -x509 -newkey rsa:2048 -keyout certs/ssl.key -out certs/ssl.crt -days 36500 -nodes -subj "/CN=localhost"`.
 4. Generate secret for the app `../scripts/generate-secrets.sh`.
 5. Edit the `.env` file with the secrets, Riot API Key, Twitch API key, deployed url and the admin user.
-6. Run the containers `docker compose up -d`
+6. Prepare a new empty database and explicitly run both migration steps from
+   [Database migration](docs/MIGRATION.md).
+7. Run the containers `docker compose up -d`
 
 
 ## Future Enhancements

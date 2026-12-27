@@ -1,40 +1,55 @@
-# Database Migration Container
+# Database migration
 
-This container handles database schema initialization and migrations for the LoL Bootcamp Tracker application.
+The application and BullMQ use an external PostgreSQL database. Migrations are
+never run automatically at application or worker startup.
 
-## What it does
+**Do not run the baseline against an existing database.** When ready for
+cutover, provision a new database with an empty `public` schema and set
+`DATABASE_URL` to that database. Old accounts, sessions and application data
+are not migrated. The application migrations include removal of legacy auth
+tables and password hashes.
 
-1. **Waits for PostgreSQL** to be ready and accepting connections
-2. **Generates Prisma client** with the latest schema
-3. **Applies database schema** using `prisma db push`
-4. **Handles schema updates** safely without data loss
+From the repository root, initialize the application schema once:
 
-## Container Images
+```bash
+ALLOW_INITIAL_SCHEMA_MIGRATION=true npm run db:migrate
+```
 
-- **Main App**: `ninepiece2/lol-bootcamp-tracker:latest`
-- **Migration**: `ninepiece2/lol-bootcamp-tracker:migrate`
+The command refuses an initial baseline on a non-empty `public` schema. It
+checks the migration ledger and takes an advisory lock. Later updates use
+`npm run db:migrate` without the initial-migration flag. The migrations
+currently target `public`; omit the `schema` URL parameter or set it to `public`.
 
-## Environment Variables
+Initialize the separate BullMQ schema explicitly:
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `DATABASE_URL` | PostgreSQL connection string | Required |
-| `DB_HOST` | Database hostname | `postgres-rw` |
-| `DB_PORT` | Database port | `5432` |
-| `NODE_ENV` | Environment mode | `production` |
+```bash
+cd worker
+go run ./cmd/worker migrate-queue
+```
 
-## Container Features
+`BULLMQ_SCHEMA` defaults to `bullmq` and may be set to another PostgreSQL
+identifier. Use the same value for migration and worker startup. The database
+role running these commands needs schema creation and migration privileges.
+The worker does not create or alter queue schemas automatically.
 
-- **Alpine Linux** base for minimal size
-- **Built-in health checks** for database connectivity
-- **Safe schema updates** with Prisma
-- **Automatic retries** if database is not ready
-- **Logging** for troubleshooting
+For Docker Compose, configure `docker/.env` to point to a new empty database,
+then run these commands from `docker`:
 
-## Deployment Order
+```bash
+docker compose --profile tools run --rm -e ALLOW_INITIAL_SCHEMA_MIGRATION=true migrate
+docker compose --profile tools run --rm queue-migrate
+docker compose up -d
+```
 
-1. **PostgreSQL** - Database service
-2. **Migration Container** - Schema initialization  
-3. **Application Containers** - Web app and workers
+CI publishes separate web, migration and worker images, including tags tied to
+the commit SHA. For the Kubernetes sample, perform both migration steps and
+provision secrets first. Set the web and worker image tags in the updated
+manifests to the same built SHA and apply those manifests before using the
+manual deployment workflow. The workflow updates images only; it does not
+apply deployment configuration or run database migrations. In particular,
+an existing worker deployment must be updated to remove its old Node command.
 
-This ensures your database schema is always up-to-date before the application starts.
+`npm run test:migrations` creates and drops a **new temporary database** using
+`DISPOSABLE_DATABASE_ADMIN_URL` and verifies the baseline, queue migration and
+worker against it. The account must have `CREATEDB` privileges. Do not point
+`WORKER_FRESH_DATABASE_URL` at an existing database; it is reserved for that test.

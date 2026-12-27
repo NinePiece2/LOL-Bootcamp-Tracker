@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { signIn } from 'next-auth/react';
+import { authClient } from '@/lib/auth-client';
 import { useRouter } from 'next/navigation';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -51,29 +51,12 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
     setLoading(true);
 
     try {
-      const response = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, password, name }),
+      const result = await authClient.signUp.email({
+        username, email, password, name: name.trim() || username,
       });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        setError(data.error || 'Failed to create account');
-        setLoading(false);
-        return;
-      }
-
-      // Auto sign in after registration
-      const result = await signIn('credentials', {
-        identifier: username,
-        password,
-        redirect: false,
-      });
-
-      if (result?.error) {
-        setError('Account created but failed to sign in. Please try logging in.');
+      if (result.error) {
+        setError(result.error.message || 'Failed to create account');
       } else {
         onOpenChange(false);
         router.refresh();
@@ -100,6 +83,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             <Input
               id="username"
               type="text"
+              autoComplete="username"
               placeholder="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -115,6 +99,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             <Input
               id="name"
               type="text"
+              autoComplete="name"
               placeholder="Your name"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -125,6 +110,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             <Input
               id="register-email"
               type="email"
+              autoComplete="email"
               placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -136,6 +122,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             <Input
               id="register-password"
               type="password"
+              autoComplete="new-password"
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -148,6 +135,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             <Input
               id="confirm-password"
               type="password"
+              autoComplete="new-password"
               placeholder="••••••••"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
@@ -156,7 +144,7 @@ export function RegisterDialog({ open, onOpenChange, onSwitchToLogin }: Register
             />
           </div>
           {error && (
-            <p className="text-sm text-red-500">{error}</p>
+            <p role="alert" className="text-sm text-red-500">{error}</p>
           )}
           <div className="flex flex-col gap-3">
             <Button

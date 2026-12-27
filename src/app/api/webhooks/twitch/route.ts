@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHmac } from 'crypto';
-import { prisma } from '@/lib/db';
+import { trackingStore } from '@/lib/db';
 import {
   TwitchStreamOnlineEvent,
   TwitchStreamOfflineEvent,
@@ -60,9 +60,7 @@ function verifySignature(request: NextRequest, body: string): boolean {
 async function handleStreamOnline(event: TwitchStreamOnlineEvent) {
   console.log(`Stream online: ${event.broadcaster_user_login}`);
 
-  const bootcamper = await prisma.bootcamper.findFirst({
-    where: { twitchUserId: event.broadcaster_user_id },
-  });
+  const bootcamper = await trackingStore.findBootcamperByTwitchId(event.broadcaster_user_id);
 
   if (!bootcamper) {
     console.warn(`No bootcamper found for Twitch user ${event.broadcaster_user_login}`);
@@ -70,34 +68,20 @@ async function handleStreamOnline(event: TwitchStreamOnlineEvent) {
   }
 
   // Find existing stream record
-  const existingStream = await prisma.twitchStream.findFirst({
-    where: { bootcamperId: bootcamper.id },
-    orderBy: { startedAt: 'desc' },
-  });
+  const existingStream = await trackingStore.findLatestStream(bootcamper.id);
 
   if (existingStream) {
     // Update existing stream
-    await prisma.twitchStream.update({
-      where: { id: existingStream.id },
-      data: {
-        live: true,
-        startedAt: new Date(event.started_at),
-        endedAt: null,
-        twitchUserId: event.broadcaster_user_id,
-        streamUrl: `https://www.twitch.tv/${event.broadcaster_user_login}`,
-      },
-    });
+    await trackingStore.updateStreamOnline(
+      existingStream.id, event.broadcaster_user_id,
+      `https://www.twitch.tv/${event.broadcaster_user_login}`, new Date(event.started_at),
+    );
   } else {
     // Create new stream record
-    await prisma.twitchStream.create({
-      data: {
-        bootcamperId: bootcamper.id,
-        twitchUserId: event.broadcaster_user_id,
-        streamUrl: `https://www.twitch.tv/${event.broadcaster_user_login}`,
-        live: true,
-        startedAt: new Date(event.started_at),
-      },
-    });
+    await trackingStore.createStream(
+      bootcamper.id, event.broadcaster_user_id,
+      `https://www.twitch.tv/${event.broadcaster_user_login}`, new Date(event.started_at),
+    );
   }
 
   // TODO: Emit WebSocket event for stream online
@@ -109,9 +93,7 @@ async function handleStreamOnline(event: TwitchStreamOnlineEvent) {
 async function handleStreamOffline(event: TwitchStreamOfflineEvent) {
   console.log(`Stream offline: ${event.broadcaster_user_login}`);
 
-  const bootcamper = await prisma.bootcamper.findFirst({
-    where: { twitchUserId: event.broadcaster_user_id },
-  });
+  const bootcamper = await trackingStore.findBootcamperByTwitchId(event.broadcaster_user_id);
 
   if (!bootcamper) {
     console.warn(`No bootcamper found for Twitch user ${event.broadcaster_user_login}`);
@@ -119,16 +101,7 @@ async function handleStreamOffline(event: TwitchStreamOfflineEvent) {
   }
 
   // Update stream record
-  await prisma.twitchStream.updateMany({
-    where: {
-      bootcamperId: bootcamper.id,
-      live: true,
-    },
-    data: {
-      live: false,
-      endedAt: new Date(),
-    },
-  });
+  await trackingStore.markStreamsOffline(bootcamper.id, new Date());
 
   // TODO: Emit WebSocket event for stream offline
 }

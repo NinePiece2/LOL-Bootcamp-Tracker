@@ -1,136 +1,41 @@
 name: Kubernetes Deploy CD
 
 on:
-  repository_dispatch:
-    types: [build-completed]
   workflow_dispatch:
+    inputs:
+      image_sha:
+        description: Commit SHA whose web and worker images were built
+        required: true
+        type: string
 
 concurrency:
   group: deploy-environment
-  cancel-in-progress: false  # Prevents new deployments from canceling an ongoing one
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: self-hosted
+    environment: production
     env:
       KUBECONFIG: /root/.kube/config
+      IMAGE_SHA: ${{ inputs.image_sha }}
+      IMAGE_REPOSITORY: ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker
     steps:
-      - name: Check for Running Deployments
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RUNNING_WORKFLOWS=$(gh run list --repo ${{ github.repository }} --workflow deploy.yml --status in_progress --json databaseId --jq 'length')
-          if [ "$RUNNING_WORKFLOWS" -gt 0 ]; then
-            echo "🚨 Another deployment is already running. Exiting."
-            exit 0
-          fi
+      - name: Validate image tag
         shell: bash
-
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Wait for all builds to complete
-        uses: actions/github-script@v9
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const checkRuns = await github.rest.checks.listForRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: context.ref,
-            });
-
-            const builds = checkRuns.data.check_runs.filter(check => check.name.includes("build"));
-            
-            console.log("Waiting for all builds:", builds.map(b => b.name));
-
-            let allCompleted = false;
-            while (!allCompleted) {
-              await new Promise(resolve => setTimeout(resolve, 10000)); // Wait 10s before retrying
-
-              const updatedChecks = await github.rest.checks.listForRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: context.ref,
-              });
-
-              const updatedBuilds = updatedChecks.data.check_runs.filter(check => check.name.includes("build"));
-              allCompleted = updatedBuilds.every(b => b.status === "completed");
-
-              console.log("Current statuses:", updatedBuilds.map(b => `${b.name}: ${b.status}`));
-            }
-
-            console.log("All builds completed!");
-
-      - name: Create Deployment
-        id: deployment
-        uses: chrnorm/deployment-action@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          environment: production
-          description: "Deploy commit ${{ github.sha }} to Kubernetes"
-          transient-environment: false
-          production-environment: true
-      
-      - name: Mark Deployment as In Progress
-        uses: chrnorm/deployment-status@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          state: in_progress
-          deployment-id: ${{ steps.deployment.outputs.deployment_id }}
-
-      - name: Update Kubernetes Deployment
         run: |
-          # Update UI deployment (both containers use the same image)
+          if [[ ! "$IMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "image_sha must be a full lowercase commit SHA" >&2
+            exit 1
+          fi
+      - name: Update web and worker images
+        shell: bash
+        run: |
           kubectl set image deployment/lol-bootcamp-tracker-ui \
-            lol-bootcamp-tracker-ui=${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:latest \
-            lol-bootcamp-tracker-nginx=nginx:latest \
+            "lol-bootcamp-tracker-ui=$IMAGE_REPOSITORY:web-$IMAGE_SHA" \
             -n lol-bootcamp-tracker
-          
-          # Update worker deployment
           kubectl set image deployment/lol-bootcamp-tracker-worker \
-            lol-bootcamp-tracker-worker=${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:latest \
+            "lol-bootcamp-tracker-worker=$IMAGE_REPOSITORY:worker-$IMAGE_SHA" \
             -n lol-bootcamp-tracker
-
-          # Add deployment annotations
-          kubectl annotate deployment lol-bootcamp-tracker-ui \
-            kubernetes.io/change-cause="Deployed commit ${{ github.sha }} from branch ${{ github.ref_name }} via GitHub Actions run https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}. Updated images: APP=${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:latest" \
-            --overwrite -n lol-bootcamp-tracker
-
-          kubectl annotate deployment lol-bootcamp-tracker-worker \
-            kubernetes.io/change-cause="Deployed commit ${{ github.sha }} from branch ${{ github.ref_name }} via GitHub Actions run https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}. Updated images: APP=${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:latest" \
-            --overwrite -n lol-bootcamp-tracker
-
-          # Restart deployments to pick up new images
-          kubectl rollout restart deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker
-          kubectl rollout restart deployment/lol-bootcamp-tracker-worker -n lol-bootcamp-tracker
-
-      - name: Mark Deployment as Rolling Out
-        uses: chrnorm/deployment-status@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          state: in_progress
-          deployment-id: ${{ steps.deployment.outputs.deployment_id }}
-          description: "Rolling out to Kubernetes..."
-
-      - name: Wait for Rollout to Finish
-        run: |
-          echo "⏳ Waiting for rollout to finish..."
           kubectl rollout status deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker --timeout=15m
           kubectl rollout status deployment/lol-bootcamp-tracker-worker -n lol-bootcamp-tracker --timeout=15m
-
-      - name: Mark Deployment as Successful
-        if: success()
-        uses: chrnorm/deployment-status@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          state: success
-          deployment-id: ${{ steps.deployment.outputs.deployment_id }}
-
-      - name: Mark Deployment as Failed
-        if: failure()
-        uses: chrnorm/deployment-status@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          state: failure
-          deployment-id: ${{ steps.deployment.outputs.deployment_id }}

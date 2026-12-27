@@ -1,4 +1,4 @@
-name: PR Build & Test UI
+name: PR Build & Test
 
 on:
   pull_request:
@@ -6,44 +6,77 @@ on:
       - main
     paths:
       - src/**
+      - tests/**
+      - drizzle/**
+      - drizzle.config.ts
+      - worker/**
+      - scripts/migrate.mjs
+      - docker/**
+      - Kubernetes/**
       - public/**
       - Dockerfile
       - package.json
       - package-lock.json
+      - .github/workflows/pr-check-ui.yml
 
 jobs:
-  sync-overrides:
+  go-worker:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: worker
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
         with:
-          ref: ${{ github.head_ref }}
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - name: Run sync-overrides script
-        run: node .github/scripts/sync-overrides.js
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Commit and push if changed
+          go-version-file: worker/go.mod
+      - name: Check formatting
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet; then
-            git add package.json package-lock.json
-            git commit -m "chore: sync overrides for react, react-dom, @auth/core"
-            git push
+          unformatted=$(find . -name '*.go' -type f -print0 | xargs -0 gofmt -l)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
           fi
-  
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        env:
+          CGO_ENABLED: "1"
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
+        run: go test -race -count=1 ./...
+      - name: Build
+        run: go build ./cmd/worker
+
   build-and-test:
     runs-on: ubuntu-latest
-    needs: sync-overrides
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: ./
@@ -51,21 +84,46 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - name: Install dependencies
-        run: npm install
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: worker/go.mod
 
-      - name: Generate Prisma client
-        run: npx prisma generate
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run UI tests
+        run: npm run test:ui
+
+      - name: Run database integration tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
+        run: npm run test:db
+
+      - name: Run authentication integration tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
+        run: npm run test:auth
+
+      - name: Run rank integration tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
+        run: npm run test:ranks
+
+      - name: Test migrations on a new disposable database
+        env:
+          DISPOSABLE_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/test
+        run: npm run test:migrations
 
       - name: Run build
         env:
-            CI: false
+          CI: false
+          BETTER_AUTH_SECRET: build-only-placeholder-not-for-runtime-123456789
+          BETTER_AUTH_URL: http://localhost:3000
         run: npm run build

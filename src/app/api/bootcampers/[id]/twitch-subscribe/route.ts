@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTwitchClient } from '@/lib/twitch-api';
-import { prisma } from '@/lib/db';
+import { trackingStore } from '@/lib/db';
 import { auth } from '@/lib/auth';
 
 const TWITCH_CALLBACK_URL = process.env.TWITCH_CALLBACK_URL || '';
@@ -56,9 +56,7 @@ export async function POST(
       );
     }
     
-    const bootcamper = await prisma.bootcamper.findUnique({
-      where: { id },
-    });
+    const bootcamper = await trackingStore.findBootcamperById(id);
 
     if (!bootcamper) {
       console.log('Bootcamper not found:', id);

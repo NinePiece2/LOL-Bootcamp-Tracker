@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
-import { useSession } from 'next-auth/react';
+import { useSession } from '@/lib/auth-client';
 import Image from 'next/image';
-import { GridComponent, ColumnsDirective, ColumnDirective, Filter, Sort, Toolbar, Inject } from '@syncfusion/ej2-react-grids';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '@/components/ui/badge';
+import { DataTable } from '@/components/ui/data-table';
 import { Trophy, TrendingUp, Target } from 'lucide-react';
 import { ListSwitcher } from '@/components/list-switcher';
 import { GameProfileLinks } from '@/components/game-profile-links';
@@ -34,6 +35,8 @@ interface LeaderboardEntry {
   soloQueue: RankData | null;
   flexQueue: RankData | null;
   peakRank: RankData | null;
+  currentRankSort?: number;
+  peakRankSort?: number;
 }
 
 interface Perks{
@@ -89,136 +92,21 @@ export default function LeaderboardPage() {
   const [selectedLobbyGroup, setSelectedLobbyGroup] = useState<BootcamperWithGames[] | null>(null);
   const [selectedLobbyFocusId, setSelectedLobbyFocusId] = useState<string | null>(null);
   const [isLoadingGameData, setIsLoadingGameData] = useState(false);
-  const gridRef = useRef<GridComponent>(null);
+  const [search, setSearch] = useState('');
+  const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
-  const prevHighlightRef = useRef<Array<{ el: HTMLElement; prevStyle: string }> | null>(null);
 
-  // Scroll to a bootcamper row in the Syncfusion grid and apply a temporary highlight.
   const scrollToBootcamper = (bootcamperId?: string | null) => {
     if (!bootcamperId) return;
-
-    try {
-      const gridEl = document.querySelector('.e-grid');
-      if (!gridEl) return;
-
-      let targetRow: HTMLElement | null = null;
-
-      const rows = Array.from(gridEl.querySelectorAll<HTMLTableRowElement>('.e-row'));
-      for (const row of rows) {
-        const rowText = row.textContent || '';
-        if (rowText.includes(bootcamperId)) {
-          targetRow = row as HTMLElement;
-          break;
-        }
-        const dataUid = row.getAttribute('data-uid') || '';
-        if (dataUid && dataUid.includes(bootcamperId)) {
-          targetRow = row as HTMLElement;
-          break;
-        }
-      }
-
-      if (!targetRow) {
-        const boot = bootcampers.find(b => b.id === bootcamperId || b.summonerName === bootcamperId);
-        if (boot) {
-          targetRow = rows.find(r => (r.textContent || '').includes(boot.summonerName)) as HTMLElement | undefined || null;
-        }
-      }
-
-      if (!targetRow) return;
-
-      targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-
-      const cells = Array.from(targetRow.querySelectorAll<HTMLElement>('.e-rowcell'));
-      const descendants = Array.from(targetRow.querySelectorAll<HTMLElement>('*'));
-      const elementsToHighlight: HTMLElement[] = Array.from(new Set([targetRow, ...cells, ...descendants]));
-
-      if (prevHighlightRef.current) {
-        for (const prev of prevHighlightRef.current) {
-          try {
-            if (prev.prevStyle) prev.el.setAttribute('style', prev.prevStyle);
-            else prev.el.removeAttribute('style');
-          } catch {}
-        }
-        prevHighlightRef.current = null;
-      }
-
-      if (highlightTimeoutRef.current) {
-        window.clearTimeout(highlightTimeoutRef.current);
-        highlightTimeoutRef.current = null;
-      }
-
-      const saved: Array<{ el: HTMLElement; prevStyle: string }> = [];
-      for (const el of elementsToHighlight) {
-        const prev = el.getAttribute('style') || '';
-        saved.push({ el, prevStyle: prev });
-
-        try {
-          const current = el.getAttribute('style') || '';
-          const transition = 'transition: color 0.25s ease-in-out, background-color 0.25s ease-in-out;';
-          el.setAttribute('style', current + transition);
-        } catch {
-          // ignore
-        }
-
-        // Force foreground color and weight with important so it overrides grid cell CSS
-        // el.style.setProperty('color', '#001100', 'important'); // amber-400
-        el.style.setProperty('font-weight', '700', 'important');
-        el.style.setProperty('background-color', '#1a1a1a', 'important');
-        // el.style.setProperty('box-shadow', 'linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%)', 'important');
-      }
-      prevHighlightRef.current = saved;
-
-      // Restore after 2 seconds
-      highlightTimeoutRef.current = window.setTimeout(() => {
-        if (prevHighlightRef.current) {
-          for (const prev of prevHighlightRef.current) {
-            try {
-              if (prev.prevStyle) prev.el.setAttribute('style', prev.prevStyle);
-              else prev.el.removeAttribute('style');
-            } catch {
-              // ignore
-            }
-          }
-        }
-        prevHighlightRef.current = null;
-        highlightTimeoutRef.current = null;
-      }, 2000);
-    } catch (err) {
-      console.error('scrollToBootcamper error', err);
-    }
+    setSearch('');
+    setHighlightedRowId(bootcamperId);
+    if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current);
+    highlightTimeoutRef.current = window.setTimeout(() => setHighlightedRowId(null), 2000);
   };
 
-  const currentRankValueAccessor = (field: string, data: unknown): string => {
-    try {
-      if (!data || typeof data !== 'object') return '';
-      const entry = data as LeaderboardEntry;
-      const asAny = entry as unknown as Record<string, unknown>;
-      if (typeof asAny.currentRankString === 'string') return asAny.currentRankString as string;
-      const r = entry.soloQueue || entry.flexQueue;
-      if (!r || !r.tier) return '';
-      const tierDisplay = r.tier.charAt(0) + r.tier.slice(1).toLowerCase();
-      const division = r.rank ? ` ${r.rank}` : '';
-      return `${tierDisplay}${division} ${r.leaguePoints} LP`.trim();
-    } catch {
-      return '';
-    }
-  };
-
-  const peakRankValueAccessor = (field: string, data: unknown): string => {
-    try {
-      if (!data || typeof data !== 'object') return '';
-      const entry = data as LeaderboardEntry;
-      const asAny = entry as unknown as Record<string, unknown>;
-      if (typeof asAny.peakRankString === 'string') return asAny.peakRankString as string;
-      const r = entry.peakRank;
-      if (!r || !r.tier) return '';
-      const tierDisplay = r.tier.charAt(0) + r.tier.slice(1).toLowerCase();
-      const division = r.rank ? ` ${r.rank}` : '';
-      return `${tierDisplay}${division} ${r.leaguePoints} LP`.trim();
-    } catch {
-      return '';
-    }
-  };
+  useEffect(() => () => {
+    if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current);
+  }, []);
   
   // Set initial list based on localStorage or user permissions
   const getInitialList = (): 'default' | 'user' => {
@@ -374,39 +262,6 @@ export default function LeaderboardPage() {
     const interval = setInterval(fetchLeaderboard, 60000); // Refresh every minute
     return () => clearInterval(interval);
   }, [currentList, session?.user]);
-
-  // Add search handler for auto-search on any input
-  useEffect(() => {
-    if (!gridRef.current) return;
-
-    const handleSearch = (e: Event) => {
-      const target = e.target as HTMLInputElement;
-      const searchValue = target.value;
-      
-      // Trigger search on any input change
-      gridRef.current?.search(searchValue);
-    };
-
-    // Wait for grid to be rendered and find the search input
-    const checkForSearchInput = setInterval(() => {
-      const searchInput = document.querySelector('.e-search input') as HTMLInputElement;
-      if (searchInput) {
-        searchInput.addEventListener('input', handleSearch);
-        clearInterval(checkForSearchInput);
-        
-        // Cleanup function
-        return () => {
-          searchInput.removeEventListener('input', handleSearch);
-        };
-      }
-    }, 100);
-
-    // Cleanup interval after 5 seconds if search input not found
-    setTimeout(() => clearInterval(checkForSearchInput), 5000);
-
-    return () => clearInterval(checkForSearchInput);
-  }, [isLoading]);
-
 
   const positionTemplate = (props: LeaderboardEntry) => {
     // Find the actual position in the bootcampers array
@@ -929,10 +784,40 @@ export default function LeaderboardPage() {
       return currentWR > prevWR ? current : prev;
     }, bootcampers[0] || {});
 
+  const columns: ColumnDef<LeaderboardEntry, unknown>[] = [
+    { id: 'position', header: '#', enableSorting: false, cell: ({ row }) => positionTemplate(row.original) },
+    {
+      id: 'summonerName',
+      accessorFn: (row) => row.name || row.summonerName,
+      header: 'Player',
+      cell: ({ row }) => summonerTemplate(row.original),
+    },
+    {
+      id: 'currentRankSort',
+      accessorFn: (row) => row.currentRankSort ?? 0,
+      header: 'Current Rank',
+      cell: ({ row }) => rankTemplate(row.original),
+    },
+    {
+      id: 'peakRankSort',
+      accessorFn: (row) => row.peakRankSort ?? 0,
+      header: 'Peak Rank',
+      cell: ({ row }) => peakRankTemplate(row.original),
+    },
+    {
+      id: 'winRate',
+      accessorFn: (row) => (row.soloQueue || row.flexQueue)?.winRate ?? 0,
+      header: 'Win Rate',
+      cell: ({ row }) => winRateTemplate(row.original),
+    },
+    { accessorKey: 'status', header: 'Status', cell: ({ row }) => statusTemplate(row.original) },
+    { id: 'links', header: 'Links', enableSorting: false, cell: ({ row }) => linksTemplate(row.original) },
+  ];
+
   return (
     <div className="min-h-screen bg-black">
-      <div className="mx-auto max-w-[75vw] px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        <div className="flex items-center justify-between animate-fade-in">
+      <div className="mx-auto w-full max-w-screen-2xl px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 animate-fade-in">
           <div className="text-center flex-1 space-y-4">
             <h1 className="text-5xl font-bold bg-gradient-to-r from-white via-gray-200 to-gray-400 bg-clip-text text-transparent">
               Bootcamp Leaderboard
@@ -1006,73 +891,15 @@ export default function LeaderboardPage() {
           </div>
         </div>
 
-        <div className="card-modern p-0 overflow-hidden ">
-          <GridComponent
-            ref={gridRef}
-            dataSource={bootcampers}
-            allowPaging={false}
-            allowSorting={true}
-            // pageSettings={{ pageSize: 10 }}
-            toolbar={['Search']}
-            height={'auto'}
-            enableHover={true}
-          >
-          <ColumnsDirective>
-            <ColumnDirective
-              headerText="#"
-              width="70"
-              textAlign="Center"
-              template={positionTemplate}
-              allowSorting={false}
-            />
-            <ColumnDirective
-              field="summonerName"
-              headerText="Player"
-              width="270"
-              textAlign="Center"
-              template={summonerTemplate}
-            />
-            <ColumnDirective
-              field="currentRankSort"
-              headerText="Current Rank"
-              width="250"
-              textAlign="Center"
-              template={rankTemplate}
-              valueAccessor={currentRankValueAccessor}
-            />
-            <ColumnDirective
-              field="peakRankSort"
-              headerText="Peak Rank"
-              width="140"
-              textAlign="Center"
-              template={peakRankTemplate}
-              valueAccessor={peakRankValueAccessor}
-            />
-            <ColumnDirective
-              field="soloQueue.winRate"
-              headerText="Win Rate"
-              width="220"
-              textAlign="Center"
-              template={winRateTemplate}
-            />
-            <ColumnDirective
-              field="status"
-              headerText="Status"
-              width="100"
-              textAlign="Center"
-              template={statusTemplate}
-            />
-            <ColumnDirective
-              headerText="Links"
-              width="100"
-              textAlign="Center"
-              template={linksTemplate}
-              allowSorting={false}
-            />
-          </ColumnsDirective>
-          <Inject services={[Filter, Sort, Toolbar]} />
-        </GridComponent>
-        </div>
+        <DataTable
+          columns={columns}
+          data={bootcampers}
+          search={search}
+          onSearchChange={setSearch}
+          getRowId={(row) => row.id}
+          getSearchText={(row) => [row.name, row.summonerName, row.riotId, row.region, row.role, row.status, row.twitchLogin, row.soloQueue?.tier, row.flexQueue?.tier, row.peakRank?.tier].filter(Boolean).join(' ')}
+          highlightedRowId={highlightedRowId}
+        />
 
         <Modal
           isOpen={showLobbyModal}

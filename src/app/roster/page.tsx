@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { useSession } from 'next-auth/react';
+import { useSession } from '@/lib/auth-client';
 import { useRouter } from 'next/navigation';
-import { GridComponent, ColumnsDirective, ColumnDirective, Page, Filter, Sort, Toolbar, Inject } from '@syncfusion/ej2-react-grids';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { DataTable } from '@/components/ui/data-table';
 import { AddBootcamperDialog } from '@/components/add-bootcamper-dialog';
 import { EditBootcamperDialog } from '@/components/edit-bootcamper-dialog';
 import { SelectBootcamperDialog } from '@/components/select-bootcamper-dialog';
@@ -51,6 +52,7 @@ export default function RosterPage() {
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showSelectDialog, setShowSelectDialog] = useState(false);
   const [editingBootcamper, setEditingBootcamper] = useState<Bootcamper | null>(null);
+  const [search, setSearch] = useState('');
   const { toast } = useToast();
   
   // Set initial list based on user permissions
@@ -123,10 +125,10 @@ export default function RosterPage() {
     );
   };
 
-  const dateTemplate = (field: string) => {
-    const DateCell = (props: Record<string, string | Date | null>) => {
+  const dateTemplate = (field: 'startDate' | 'plannedEndDate') => {
+    const DateCell = (props: Bootcamper) => {
       if (!props[field]) return <span className="text-gray-400">—</span>;
-      return <span>{format(new Date(props[field]!), 'MMM d, yyyy')}</span>;
+      return <span>{format(new Date(props[field]), 'MMM d, yyyy')}</span>;
     };
     DateCell.displayName = `DateCell_${field}`;
     return DateCell;
@@ -185,6 +187,7 @@ export default function RosterPage() {
             size="sm"
             variant="outline"
             onClick={() => setEditingBootcamper(props)}
+            aria-label={`Edit ${props.name || props.summonerName}`}
             className="h-8 px-2"
           >
             <Pencil className="h-4 w-4" />
@@ -195,6 +198,7 @@ export default function RosterPage() {
             size="sm"
             variant="destructive"
             onClick={() => handleDelete(props.id)}
+            aria-label={`Remove ${props.name || props.summonerName}`}
             className="h-8 px-2"
           >
             <Trash2 className="h-4 w-4" />
@@ -265,10 +269,34 @@ export default function RosterPage() {
     return null;
   }
 
+  const columns: ColumnDef<Bootcamper, unknown>[] = [
+    {
+      id: 'summonerName',
+      accessorFn: (row) => [row.summonerName, row.name, row.riotId].filter(Boolean).join(' '),
+      header: 'Summoner',
+      cell: ({ row }) => summonerTemplate(row.original),
+    },
+    { accessorKey: 'region', header: 'Region' },
+    { accessorKey: 'status', header: 'Status', cell: ({ row }) => statusTemplate(row.original) },
+    { accessorKey: 'role', header: 'Role', cell: ({ row }) => roleTemplate(row.original) },
+    { accessorKey: 'twitchLogin', header: 'Twitch', cell: ({ row }) => twitchTemplate(row.original) },
+    { accessorKey: 'startDate', header: 'Start Date', cell: ({ row }) => dateTemplate('startDate')(row.original) },
+    { accessorKey: 'plannedEndDate', header: 'End Date', cell: ({ row }) => dateTemplate('plannedEndDate')(row.original) },
+  ];
+  if (session.user.isAdmin || currentList === 'user') {
+    columns.push({
+      id: 'actions',
+      header: 'Actions',
+      enableSorting: false,
+      enableColumnFilter: false,
+      cell: ({ row }) => actionsTemplate(row.original),
+    });
+  }
+
   return (
     <div className="container mx-auto p-6 space-y-6">
-      <div className="flex justify-between items-center">
-        <div className="flex items-center gap-6">
+      <div className="flex flex-wrap justify-between items-center gap-4">
+        <div className="flex flex-wrap items-center gap-6">
           <div>
             <h1 className="text-3xl font-bold dark:text-white">Bootcamp Roster</h1>
             <p className="text-gray-600 dark:text-gray-400 mt-1">
@@ -283,80 +311,16 @@ export default function RosterPage() {
         </Button>
       </div>
 
-      <div className="bg-gray-900 rounded-lg shadow-lg overflow-hidden">
-        <GridComponent
-          dataSource={bootcampers}
-          allowPaging={true}
-          allowSorting={true}
-          allowFiltering={true}
-          pageSettings={{ pageSize: 20 }}
-          toolbar={['Search']}
-          height={600}
-          enableHover={true}
-        >
-          <ColumnsDirective>
-            <ColumnDirective
-              field="summonerName"
-              headerText="Summoner"
-              width="200"
-              textAlign="Center"
-              template={summonerTemplate}
-            />
-            <ColumnDirective
-              field="region"
-              headerText="Region"
-              width="80"
-              textAlign="Center"
-            />
-            <ColumnDirective
-              field="status"
-              headerText="Status"
-              width="150"
-              textAlign="Center"
-              template={statusTemplate}
-            />
-            <ColumnDirective
-              field="role"
-              headerText="Role"
-              width="120"
-              textAlign="Center"
-              template={roleTemplate}
-            />
-            <ColumnDirective
-              field="twitchLogin"
-              headerText="Twitch"
-              width="150"
-              textAlign="Center"
-              template={twitchTemplate}
-            />
-            <ColumnDirective
-              field="startDate"
-              headerText="Start Date"
-              width="120"
-              textAlign="Center"
-              template={dateTemplate('startDate')}
-            />
-            <ColumnDirective
-              field="plannedEndDate"
-              headerText="End Date"
-              width="120"
-              textAlign="Center"
-              template={dateTemplate('plannedEndDate')}
-            />
-            {(session?.user?.isAdmin || currentList === 'user') && (
-              <ColumnDirective
-                headerText="Actions"
-                width="120"
-                textAlign="Center"
-                template={actionsTemplate}
-                allowSorting={false}
-                allowFiltering={false}
-              />
-            )}
-          </ColumnsDirective>
-          <Inject services={[Page, Filter, Sort, Toolbar]} />
-        </GridComponent>
-      </div>
+      <DataTable
+        columns={columns}
+        data={bootcampers}
+        search={search}
+        onSearchChange={setSearch}
+        getRowId={(row) => row.id}
+        getSearchText={(row) => [row.name, row.summonerName, row.riotId, row.region, row.status, row.role, row.twitchLogin, row.startDate, row.plannedEndDate].filter(Boolean).join(' ')}
+        showColumnFilters
+        pageSize={20}
+      />
 
       {/* Admin dialog for creating new bootcampers */}
       <AddBootcamperDialog

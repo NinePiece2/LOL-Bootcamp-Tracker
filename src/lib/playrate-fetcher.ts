@@ -1,4 +1,4 @@
-import { prisma } from './db';
+import { playrateStore } from './db';
 
 interface ChampionSummary {
   id: number;
@@ -108,26 +108,14 @@ export async function updateChampionPlayrates(): Promise<void> {
     for (const [championIdStr, rates] of Object.entries(data)) {
       const championId = parseInt(championIdStr);
 
-      await prisma.championPlayrate.upsert({
-        where: { championId },
-        create: {
-          championId,
-          topRate: rates.TOP.playRate,
-          jungleRate: rates.JUNGLE.playRate,
-          midRate: rates.MIDDLE.playRate,
-          adcRate: rates.BOTTOM.playRate,
-          supportRate: rates.UTILITY.playRate,
-          patch,
-        },
-        update: {
-          topRate: rates.TOP.playRate,
-          jungleRate: rates.JUNGLE.playRate,
-          midRate: rates.MIDDLE.playRate,
-          adcRate: rates.BOTTOM.playRate,
-          supportRate: rates.UTILITY.playRate,
-          patch,
-          updatedAt: new Date(),
-        },
+      await playrateStore.save({
+        championId,
+        topRate: rates.TOP.playRate,
+        jungleRate: rates.JUNGLE.playRate,
+        midRate: rates.MIDDLE.playRate,
+        adcRate: rates.BOTTOM.playRate,
+        supportRate: rates.UTILITY.playRate,
+        patch,
       });
 
       updatedCount++;
@@ -150,7 +138,7 @@ export async function getChampionPlayrates(): Promise<Map<number, {
   adc: number;
   support: number;
 }>> {
-  const playrates = await prisma.championPlayrate.findMany();
+  const playrates = await playrateStore.getAll();
 
   const map = new Map<number, { top: number; jungle: number; mid: number; adc: number; support: number }>();
 

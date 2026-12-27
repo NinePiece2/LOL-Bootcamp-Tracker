@@ -1,56 +1,31 @@
-// Script to make a user an admin
 // Usage: npx tsx scripts/make-admin.ts <email-or-username>
+import 'dotenv/config';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import { createAdminStore } from '../src/lib/drizzle/admin';
 
-import { PrismaClient } from '@prisma/client';
+async function main() {
+  const identifier = process.argv[2];
+  if (!identifier) throw new Error('Provide an email address or username');
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 
-const prisma = new PrismaClient();
-
-async function makeAdmin(identifier: string) {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: identifier },
-          { 
-            username: {
-              equals: identifier,
-              mode: 'insensitive'
-            }
-          },
-        ],
-      },
-    });
-
-    if (!user) {
-      console.error(`❌ User with email or username "${identifier}" not found`);
-      process.exit(1);
-    }
-
+    const store = createAdminStore(drizzle(pool));
+    const user = await store.findByIdentifier(identifier);
+    if (!user) throw new Error('User not found');
     if (user.isAdmin) {
-      console.log(`ℹ️  User ${user.username} (${user.email}) is already an admin`);
+      console.log(`${user.username} is already an administrator`);
       return;
     }
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { isAdmin: true },
-    });
-
-    console.log(`✅ Successfully made ${user.username} (${user.email}) an admin`);
-  } catch (error) {
-    console.error('❌ Error:', error);
-    process.exit(1);
+    await store.grantAdmin(user.id);
+    console.log(`Granted administrator privileges to ${user.username}`);
   } finally {
-    await prisma.$disconnect();
+    await pool.end();
   }
 }
 
-const identifier = process.argv[2];
-
-if (!identifier) {
-  console.error('❌ Please provide an email address or username');
-  console.log('Usage: npx tsx scripts/make-admin.ts <email-or-username>');
-  process.exit(1);
-}
-
-makeAdmin(identifier);
+main().catch((error: unknown) => {
+  console.error('Failed to grant administrator privileges:', error);
+  process.exitCode = 1;
+});

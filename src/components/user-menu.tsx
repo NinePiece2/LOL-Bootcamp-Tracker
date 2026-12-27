@@ -1,8 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { signOut } from 'next-auth/react';
-import { User } from 'next-auth';
+import { authClient } from '@/lib/auth-client';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { ChangePasswordDialog } from '@/components/change-password-dialog';
 
 interface UserMenuProps {
-  user: User & { isAdmin?: boolean };
+  user: (typeof authClient.$Infer.Session)['user'];
 }
 
 export function UserMenu({ user }: UserMenuProps) {
@@ -68,7 +67,19 @@ export function UserMenu({ user }: UserMenuProps) {
           </DropdownMenuItem>
           <DropdownMenuSeparator className="bg-gray-800" />
           <DropdownMenuItem
-            onClick={() => signOut({ callbackUrl: '/' })}
+            onClick={async () => {
+              try {
+                const { error } = await authClient.signOut();
+                if (error) {
+                  alert(error.message || 'Failed to sign out');
+                  return;
+                }
+                window.location.assign('/');
+              } catch (error) {
+                console.error('Failed to sign out:', error);
+                alert('Failed to sign out');
+              }
+            }}
             className="text-gray-300 focus:text-white focus:bg-gray-800 cursor-pointer"
           >
             <span className="flex items-center gap-2">
