@@ -1,12 +1,27 @@
 name: Kubernetes Deploy CD
 
 on:
+  workflow_call:
+    inputs:
+      image_sha:
+        description: Commit SHA whose web and worker images were built
+        required: true
+        type: string
+      require_main_head:
+        description: Refuse to deploy if the build is no longer the main branch head
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       image_sha:
         description: Commit SHA whose web and worker images were built
         required: true
         type: string
+
+permissions:
+  contents: read
+  deployments: write
 
 concurrency:
   group: deploy-environment
@@ -28,14 +43,30 @@ jobs:
             echo "image_sha must be a full lowercase commit SHA" >&2
             exit 1
           fi
-      - name: Update web and worker images
+      - name: Reject stale automatic deployments
+        if: inputs.require_main_head
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { data } = await github.rest.repos.getBranch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              branch: 'main',
+            });
+            if (data.commit.sha !== process.env.IMAGE_SHA) {
+              core.setFailed('Build is no longer the head of main; refusing to deploy stale images.');
+            }
+      - name: Update web image and wait for migrations and rollout
         shell: bash
         run: |
           kubectl set image deployment/lol-bootcamp-tracker-ui \
             "lol-bootcamp-tracker-ui=$IMAGE_REPOSITORY:web-$IMAGE_SHA" \
             -n lol-bootcamp-tracker
+          kubectl rollout status deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker --timeout=15m
+      - name: Update worker image and wait for rollout
+        shell: bash
+        run: |
           kubectl set image deployment/lol-bootcamp-tracker-worker \
             "lol-bootcamp-tracker-worker=$IMAGE_REPOSITORY:worker-$IMAGE_SHA" \
             -n lol-bootcamp-tracker
-          kubectl rollout status deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker --timeout=15m
           kubectl rollout status deployment/lol-bootcamp-tracker-worker -n lol-bootcamp-tracker --timeout=15m

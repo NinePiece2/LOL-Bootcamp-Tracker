@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lol-bootcamp-tracker-ui
+  labels:
+    run: lol-bootcamp-tracker-ui
+spec:
+  revisionHistoryLimit: 3
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.web.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      run: lol-bootcamp-tracker-ui
+  template:
+    metadata:
+      labels:
+        run: lol-bootcamp-tracker-ui
+      annotations:
+        checksum/secrets: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
+    spec:
+      containers:
+        - name: lol-bootcamp-tracker-ui
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.webTag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: BETTER_AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.auth }}
+                  key: secret
+            - name: BETTER_AUTH_URL
+              value: {{ .Values.app.url | trimSuffix "/" | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.database }}
+                  key: url
+            - name: RIOT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: riot-api-key
+            - name: TWITCH_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: twitch-client-id
+            - name: TWITCH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: twitch-client-secret
+            - name: TWITCH_EVENTSUB_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: twitch-eventsub-secret
+            - name: TWITCH_CALLBACK_URL
+              value: {{ printf "%s/api/webhooks/twitch" (.Values.app.url | trimSuffix "/") | quote }}
+            - name: NEXT_PUBLIC_APP_URL
+              value: {{ .Values.app.url | trimSuffix "/" | quote }}

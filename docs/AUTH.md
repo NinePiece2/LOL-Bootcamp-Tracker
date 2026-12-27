@@ -8,7 +8,8 @@ profile updates.
 
 Set `BETTER_AUTH_URL` to the public application origin and
 `BETTER_AUTH_SECRET` to a unique, securely generated secret. In Kubernetes,
-provide the secret as key `secret` in the `lol-bootcamp-auth` Secret.
+set `credentials.betterAuthSecret` in a private Helm values file; the chart
+creates the `lol-bootcamp-auth` Secret.
 
 After registering, promote an account with:
 

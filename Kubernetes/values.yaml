@@ -1,0 +1,58 @@
+image:
+  repository: ninepiece2/lol-bootcamp-tracker
+  pullPolicy: Always
+  webTag: latest
+  workerTag: worker
+
+app:
+  url: https://lol-bootcamp-tracker.romitsagu.com
+
+secrets:
+  auth: lol-bootcamp-auth
+  database: lol-bootcamp-database
+  api: lol-bootcamp-api
+
+credentials:
+  betterAuthSecret: ""
+  databaseUrl: ""
+  riotApiKey: ""
+  twitchClientId: ""
+  twitchClientSecret: ""
+  twitchEventsubSecret: ""
+
+web:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+worker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 300m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+service:
+  port: 80
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: true
+  className: haproxy
+  host: lol-bootcamp-tracker.romitsagu.com
+  annotations:
+    haproxy-ingress.github.io/timeout-server: "600s"
+    haproxy-ingress.github.io/timeout-connect: "10s"

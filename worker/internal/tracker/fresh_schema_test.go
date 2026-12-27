@@ -132,10 +132,14 @@ func TestFreshApplicationSchema(t *testing.T) {
 	if state, err := queue.JobState(ctx, "match-canonical-test-123"); err != nil || state != bullmq.StateDelayed {
 		t.Fatalf("match job state = %s, %v", state, err)
 	}
+	var queueExists bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('worker_startup_queue.migration') IS NOT NULL").Scan(&queueExists); err != nil || queueExists {
+		t.Fatalf("startup queue schema should not exist yet: exists=%v, err=%v", queueExists, err)
+	}
 	before := spectatorCalls.Load()
 	runCtx, stop := context.WithCancel(ctx)
 	runDone := make(chan error, 1)
-	go func() { runDone <- Run(runCtx, store, queueURL, "worker_test_queue", processor) }()
+	go func() { runDone <- Run(runCtx, store, queueURL, "worker_startup_queue", processor) }()
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	for spectatorCalls.Load() <= before {
@@ -153,5 +157,8 @@ func TestFreshApplicationSchema(t *testing.T) {
 	stop()
 	if err := <-runDone; err != nil {
 		t.Fatalf("shut down worker: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('worker_startup_queue.migration') IS NOT NULL").Scan(&queueExists); err != nil || !queueExists {
+		t.Fatalf("worker did not initialize queue schema: exists=%v, err=%v", queueExists, err)
 	}
 }

@@ -11,11 +11,11 @@ Install the JavaScript dependencies:
 npm install
 ```
 
-Do not migrate an existing database. When ready, create a new empty database
-and follow the explicit application and queue migration steps in
+Do not migrate an existing database. Create a new empty database; the web app
+and worker initialize their schemas on startup. See
 [Database migration](./MIGRATION.md).
 
-Run the app and worker in separate terminals:
+Run the app first, then the worker in a separate terminal:
 
 ```bash
 npm run dev
@@ -26,7 +26,8 @@ Register an account, then use `npx tsx scripts/make-admin.ts <username-or-email>
 to promote it if needed. The dashboard is at `http://localhost:3000`, with the
 roster at `/roster`.
 
-If the worker cannot start, verify `DATABASE_URL`, the queue migration,
-`RIOT_API_KEY`, and Twitch credentials. Riot development keys expire daily.
+If the worker cannot start, verify that the web app initialized the database,
+and check `DATABASE_URL`, database privileges, `RIOT_API_KEY`, and Twitch
+credentials. Riot development keys expire daily.
 For EventSub setup see [Twitch EventSub](./TWITCH-EVENTSUB-SETUP.md).
 For deployment see [README](../README.md#deployment).

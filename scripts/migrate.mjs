@@ -28,9 +28,6 @@ async function main() {
       }
     }
     if (applied.length === 0) {
-      if (process.env.ALLOW_INITIAL_SCHEMA_MIGRATION !== 'true') {
-        throw new Error('Initial migration requires ALLOW_INITIAL_SCHEMA_MIGRATION=true and an empty public schema');
-      }
       const existing = await client.query(`
         SELECT EXISTS (
           SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

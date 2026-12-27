@@ -21,26 +21,30 @@ test('migrations bootstrap only a new empty database and can be rerun', async ()
     url.pathname = `/${database}`;
     const databaseURL = url.toString();
     pool = new Pool({ connectionString: databaseURL });
-    const run = (allow: boolean, connection = databaseURL) => spawnSync(process.execPath, ['scripts/migrate.mjs'], {
+    const run = (connection = databaseURL) => spawnSync(process.execPath, ['scripts/migrate.mjs'], {
       encoding: 'utf8',
       env: {
         ...process.env,
         DATABASE_URL: connection,
-        ALLOW_INITIAL_SCHEMA_MIGRATION: allow ? 'true' : 'false',
       },
     });
+    const startWeb = (connection = databaseURL) => spawnSync(
+      'sh', ['scripts/start-web.sh', process.execPath, '-e', 'console.log("web started")'],
+      { encoding: 'utf8', env: { ...process.env, DATABASE_URL: connection } },
+    );
 
-    assert.notEqual(run(false).status, 0);
     await pool.query('CREATE TABLE public.existing_data (id integer)');
-    const nonEmpty = run(true);
+    const nonEmpty = startWeb();
     assert.notEqual(nonEmpty.status, 0);
     assert.match(nonEmpty.stderr, /non-empty public schema/);
+    assert.doesNotMatch(nonEmpty.stdout, /web started/);
     await pool.query('DROP TABLE public.existing_data');
     await pool.query('CREATE SCHEMA shadow');
     const alternateSearchPath = new URL(databaseURL);
     alternateSearchPath.searchParams.set('options', '-c search_path=shadow');
-    const first = run(true, alternateSearchPath.toString());
+    const first = startWeb(alternateSearchPath.toString());
     assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /web started/);
     const result = await pool.query(`SELECT
       to_regclass('public.auth_accounts') AS auth,
       to_regclass('public.worker_outbox') AS outbox,
@@ -48,15 +52,8 @@ test('migrations bootstrap only a new empty database and can be rerun', async ()
       to_regclass('shadow.bootcampers') AS shadow`);
     assert.ok(result.rows[0].auth && result.rows[0].outbox && result.rows[0].ledger);
     assert.equal(result.rows[0].shadow, null);
-    const second = run(false);
+    const second = run();
     assert.equal(second.status, 0, second.stderr);
-    const queueMigration = spawnSync('go', ['run', `.${sep}cmd${sep}worker`, 'migrate-queue'], {
-      cwd: 'worker',
-      encoding: 'utf8',
-      env: { ...process.env, DATABASE_URL: databaseURL, BULLMQ_SCHEMA: 'worker_test_queue' },
-      timeout: 120_000,
-    });
-    assert.equal(queueMigration.status, 0, queueMigration.stderr || queueMigration.stdout);
     const worker = spawnSync('go', ['test', `.${sep}internal${sep}tracker`, '-run', 'TestFreshApplicationSchema', '-count=1', '-v'], {
       cwd: 'worker',
       encoding: 'utf8',
@@ -76,7 +73,7 @@ test('migrations bootstrap only a new empty database and can be rerun', async ()
     const journal = JSON.parse(await readFile('drizzle/meta/_journal.json', 'utf8')) as { entries: unknown[] };
     assert.equal(count.rows[0].count, journal.entries.length);
     await pool.query("UPDATE drizzle.__drizzle_migrations SET hash='wrong' WHERE id = (SELECT min(id) FROM drizzle.__drizzle_migrations)");
-    const wrongHistory = run(false);
+    const wrongHistory = run();
     assert.notEqual(wrongHistory.status, 0);
     assert.match(wrongHistory.stderr, /history does not match/);
   } finally {

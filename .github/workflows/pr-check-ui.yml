@@ -11,6 +11,7 @@ on:
       - drizzle.config.ts
       - worker/**
       - scripts/migrate.mjs
+      - scripts/start-web.sh
       - docker/**
       - Kubernetes/**
       - public/**
@@ -18,6 +19,8 @@ on:
       - package.json
       - package-lock.json
       - .github/workflows/pr-check-ui.yml
+      - .github/workflows/build-ui.yml
+      - .github/workflows/deploy.yml
 
 jobs:
   go-worker:
@@ -100,6 +103,9 @@ jobs:
 
       - name: Run UI tests
         run: npm run test:ui
+
+      - name: Test web startup
+        run: node --test tests/start-web.test.mjs
 
       - name: Run database integration tests
         env:

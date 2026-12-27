@@ -5,9 +5,24 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  deployments: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: web
+            dockerfile: ./docker/Dockerfile
+            latest_tag: latest
+          - name: worker
+            dockerfile: ./docker/Dockerfile.worker
+            latest_tag: worker
+    name: Build ${{ matrix.name }} image
     steps:
       - uses: actions/checkout@v7
       - uses: docker/login-action@v4.8.0
@@ -17,33 +32,24 @@ jobs:
       - uses: docker/setup-buildx-action@v4
         with:
           driver: docker-container
-      - name: Build and push web image
+      - name: Build and push image
         uses: docker/build-push-action@v7
         with:
           context: ./
-          file: ./docker/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
           tags: |
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:latest
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:web-${{ github.sha }}
+            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:${{ matrix.latest_tag }}
+            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:${{ matrix.name }}-${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ secrets.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
             NEXT_PUBLIC_UMAMI_URL=${{ secrets.NEXT_PUBLIC_UMAMI_URL }}
-      - name: Build and push worker image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./
-          file: ./docker/Dockerfile.worker
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:worker
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:worker-${{ github.sha }}
-      - name: Build and push migration image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./
-          file: ./docker/Dockerfile.migrate
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:migrate
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:migrate-${{ github.sha }}
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    uses: ./.github/workflows/deploy.yml
+    with:
+      image_sha: ${{ github.sha }}
+      require_main_head: true
+    secrets: inherit

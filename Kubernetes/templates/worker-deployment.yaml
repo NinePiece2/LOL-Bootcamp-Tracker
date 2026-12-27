@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lol-bootcamp-tracker-worker
+  labels:
+    run: lol-bootcamp-tracker-worker
+spec:
+  revisionHistoryLimit: 3
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      run: lol-bootcamp-tracker-worker
+  template:
+    metadata:
+      labels:
+        run: lol-bootcamp-tracker-worker
+      annotations:
+        checksum/secrets: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
+    spec:
+      containers:
+        - name: lol-bootcamp-tracker-worker
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.workerTag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.database }}
+                  key: url
+            - name: RIOT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: riot-api-key
+            - name: TWITCH_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: twitch-client-id
+            - name: TWITCH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.api }}
+                  key: twitch-client-secret
