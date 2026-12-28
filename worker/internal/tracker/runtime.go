@@ -7,11 +7,12 @@ import (
 	"log"
 	"time"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
 	bullmq "github.com/taskforcesh/bullmq-go"
 	"github.com/taskforcesh/bullmq-go/postgresbackend"
 )
 
-func Run(ctx context.Context, store *Store, queueURL, queueSchema string, processor *Processor) error {
+func Run(ctx context.Context, store *store.Store, queueURL, queueSchema string, processor *Processor) error {
 	if err := store.CheckSchema(ctx); err != nil {
 		return err
 	}

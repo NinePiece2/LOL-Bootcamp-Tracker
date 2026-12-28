@@ -1,4 +1,4 @@
-package tracker
+package store
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -77,7 +78,7 @@ func (s *Store) Player(ctx context.Context, id string) (*Player, error) {
 	return &player, nil
 }
 
-func (s *Store) UpdateName(ctx context.Context, player *Player, account RiotAccount) error {
+func (s *Store) UpdateName(ctx context.Context, player *Player, account riot.RiotAccount) error {
 	if account.GameName == "" || account.TagLine == "" {
 		return errors.New("Riot account response has no game name or tag")
 	}

@@ -12,7 +12,7 @@
     "test:auth": "tsx --test tests/auth.integration.test.ts",
     "test:ranks": "tsx --test tests/ranks.integration.test.ts",
     "test:migrations": "tsx --test tests/migrations.integration.test.ts",
-    "workers": "cd worker && go run ./cmd/worker",
+    "workers": "cd worker && go run .",
     "db:generate:drizzle": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.mjs",
     "db:studio": "drizzle-kit studio"

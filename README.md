@@ -251,7 +251,14 @@ src/
 │   ├── twitch-api.ts           # Twitch API client
 │   ├── types.ts                # TypeScript type definitions
 │   └── drizzle/                # Database schema and stores
-worker/                         # Go BullMQ worker
+worker/                         # Go BullMQ worker (entry point: main.go)
+└── internal/tracker/           # Job processing and scheduling
+    ├── playrates/              # Champion playrate data client
+    ├── ranks/                  # Rank helpers
+    ├── riot/                   # Riot API client
+    ├── spectator/              # Spectator role inference
+    ├── store/                  # PostgreSQL storage
+    └── twitch/                 # Twitch API client
 drizzle/                        # Database migrations
 ```
 
