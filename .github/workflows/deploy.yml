@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       image_sha:
-        description: Commit SHA whose web and worker images were built
+        description: Commit SHA used to check whether the build is still current
         required: true
         type: string
       require_main_head:
@@ -13,11 +13,6 @@ on:
         default: false
         type: boolean
   workflow_dispatch:
-    inputs:
-      image_sha:
-        description: Commit SHA whose web and worker images were built
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -34,9 +29,10 @@ jobs:
     env:
       KUBECONFIG: /root/.kube/config
       IMAGE_SHA: ${{ inputs.image_sha }}
-      IMAGE_REPOSITORY: ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker
+      IMAGE_REPOSITORY: ghcr.io/ninepiece2/lol-bootcamp-tracker
     steps:
-      - name: Validate image tag
+      - name: Validate build SHA
+        if: inputs.require_main_head
         shell: bash
         run: |
           if [[ ! "$IMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -56,17 +52,30 @@ jobs:
             if (data.commit.sha !== process.env.IMAGE_SHA) {
               core.setFailed('Build is no longer the head of main; refusing to deploy stale images.');
             }
-      - name: Update web image and wait for migrations and rollout
+      - name: Verify deployment images and pull policies
         shell: bash
         run: |
-          kubectl set image deployment/lol-bootcamp-tracker-ui \
-            "lol-bootcamp-tracker-ui=$IMAGE_REPOSITORY:web-$IMAGE_SHA" \
-            -n lol-bootcamp-tracker
+          set -euo pipefail
+          for target in "ui:latest" "worker:worker"; do
+            component="${target%%:*}"
+            tag="${target#*:}"
+            name="lol-bootcamp-tracker-$component"
+            image=$(kubectl get deployment "$name" -n lol-bootcamp-tracker \
+              -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$name\")].image}")
+            policy=$(kubectl get deployment "$name" -n lol-bootcamp-tracker \
+              -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$name\")].imagePullPolicy}")
+            if [[ "$image" != "$IMAGE_REPOSITORY:$tag" || "$policy" != "Always" ]]; then
+              echo "Deployment $name must use $IMAGE_REPOSITORY:$tag with imagePullPolicy Always; update the Helm release before deploying." >&2
+              exit 1
+            fi
+          done
+      - name: Restart web and wait for migrations and rollout
+        shell: bash
+        run: |
+          kubectl rollout restart deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker
           kubectl rollout status deployment/lol-bootcamp-tracker-ui -n lol-bootcamp-tracker --timeout=15m
-      - name: Update worker image and wait for rollout
+      - name: Restart worker and wait for rollout
         shell: bash
         run: |
-          kubectl set image deployment/lol-bootcamp-tracker-worker \
-            "lol-bootcamp-tracker-worker=$IMAGE_REPOSITORY:worker-$IMAGE_SHA" \
-            -n lol-bootcamp-tracker
+          kubectl rollout restart deployment/lol-bootcamp-tracker-worker -n lol-bootcamp-tracker
           kubectl rollout status deployment/lol-bootcamp-tracker-worker -n lol-bootcamp-tracker --timeout=15m

@@ -37,22 +37,24 @@ to the load balancer and trusted networks, and configure forwarded headers and
 HTTPS redirects at the trusted proxy boundary. Traffic between the load
 balancer, Ingress, and Service is unencrypted.
 
-With the controller in place, install web and worker images built from the same
-commit:
+With the controller in place, install the chart using the mutable tags
+published by the main-branch build:
 
 ```bash
 helm upgrade --install lol-bootcamp-tracker ./Kubernetes \
   --namespace lol-bootcamp-tracker \
   --create-namespace \
   --values /path/to/private-values.yaml \
-  --set-string 'image.webTag=web-<commit-sha>' \
-  --set-string 'image.workerTag=worker-<commit-sha>' \
+  --set-string image.webTag=latest \
+  --set-string image.workerTag=worker \
+  --set-string image.pullPolicy=Always \
   --set-string app.url=https://your-domain.com \
   --set-string ingress.host=your-domain.com
 ```
 
 Set other options from `Kubernetes/values.yaml` in a separate values file or
-with Helm flags, including `image.repository` if needed. Set `app.url` and
+with Helm flags. The `image.repository` must match the Docker Hub repository
+used by the build workflow (`DOCKER_USERNAME/lol-bootcamp-tracker`). Set `app.url` and
 `ingress.host` to the same public origin and hostname. Next.js inlines
 `NEXT_PUBLIC_*` variables at image build time; setting `app.url` at deployment
 time does not change bundled values. Set `ingress.enabled=false` if using
@@ -75,10 +77,19 @@ the private values file if they should remain unchanged. When upgrading from a
 chart with the private CA, Helm removes its managed Issuers and CA Certificate;
 previous certificate Secrets may remain and should be reviewed before removal.
 
-After both images build on `main`, the deployment workflow rolls out the web
-image first; the web container applies pending migrations before readiness.
-It then rolls out the worker. The workflow can also be started manually with a
-built commit SHA, but does not update Helm's stored values. Supply current image
-tags on subsequent Helm upgrades to avoid reverting images. Apply the chart's
-readiness probe before using the workflow, and keep migrations compatible with
-old pods during rollout.
+After both images build on `main`, the deployment workflow restarts the web
+deployment first; the web container applies pending migrations before readiness.
+It then restarts the worker. The workflow checks both deployments use the
+published `latest` and `worker` tags and `imagePullPolicy: Always`; it fails
+before restarting either deployment otherwise. For an existing installation
+using SHA-specific tags, first upgrade the Helm release with the mutable tags
+and pull policy shown above. Apply the chart's readiness probe before using the
+workflow.
+
+The workflow can also be started manually to restart the currently published
+tags; it cannot select a historical commit. Do not start it while images are
+being published. Mutable tags can also change what a replacement pod pulls
+between deployments, including if only one image build succeeds. Use
+commit-specific tags and a separate deployment process if immutable or
+reproducible rollbacks are required. Keep migrations compatible with old pods
+during rollout.

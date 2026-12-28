@@ -24,7 +24,7 @@ on:
 
 jobs:
   go-worker:
-    name: Go worker
+    name: Go worker Tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -51,7 +51,7 @@ jobs:
         run: go build .
 
   ui:
-    name: UI
+    name: UI Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -80,7 +80,7 @@ jobs:
         run: npm run build
 
   integration:
-    name: Integration / ${{ matrix.suite.name }}
+    name: Integration Tests / ${{ matrix.suite.name }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

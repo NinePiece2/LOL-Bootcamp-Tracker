@@ -9,6 +9,10 @@ permissions:
   contents: read
   deployments: write
 
+concurrency:
+  group: build-and-publish-images
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,17 +22,19 @@ jobs:
         include:
           - name: web
             dockerfile: ./docker/Dockerfile
-            latest_tag: latest
+            latest_tag: ui-latest
           - name: worker
             dockerfile: ./docker/Dockerfile.worker
-            latest_tag: worker
+            latest_tag: worker-latest
     name: Build ${{ matrix.name }} image
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/login-action@v4.8.0
+      - name: Login to Github Container Registry
+        uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v4
         with:
           driver: docker-container
@@ -39,8 +45,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           push: true
           tags: |
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:${{ matrix.latest_tag }}
-            ${{ secrets.DOCKER_USERNAME }}/lol-bootcamp-tracker:${{ matrix.name }}-${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}/lol-bootcamp-tracker:{1}', 'ghcr.io/ninepiece2', matrix.latest_tag) || '' }}
+            ghcr.io/ninepiece2/lol-bootcamp-tracker:${{ matrix.name }}-${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ secrets.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
             NEXT_PUBLIC_UMAMI_URL=${{ secrets.NEXT_PUBLIC_UMAMI_URL }}
