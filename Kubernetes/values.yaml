@@ -1,8 +1,8 @@
 image:
   repository: ninepiece2/lol-bootcamp-tracker
   pullPolicy: Always
-  webTag: latest
-  workerTag: worker
+  webTag: ui-latest
+  workerTag: worker-latest
 
 app:
   url: https://lol-bootcamp-tracker.romitsagu.com

@@ -25,19 +25,18 @@ start after the application schema is ready; if it starts too early it exits
 and must be restarted.
 
 CI publishes web and worker images, including tags tied to the commit SHA.
-For Kubernetes, supply the credentials to the Helm chart and install it with
-the web and worker image tags set to the same built SHA; see the
-[Kubernetes deployment instructions](./DEPLOYMENT.md#kubernetes).
-After both builds succeed, the deployment workflow updates the web image and
-waits for its rollout before updating the worker. It can also be run manually
-with a full built commit SHA. Automatic deployments reject builds that are no
-longer the head of `main`. Deployments are serialized, although GitHub may
-replace an older pending run with a newer one. The production environment
-reports deployment status. The workflow does not update Helm's stored values.
-Supply the current tags on Helm upgrades to avoid reverting the images. In
-particular, an existing worker deployment must be updated to remove its old
-Node command. During rolling updates, migrations must remain compatible with
-the old web and worker versions until they have been replaced.
+Main-branch builds also publish the mutable `latest` and `worker` tags used by
+the Helm chart; see the [Kubernetes deployment instructions](./DEPLOYMENT.md#kubernetes).
+After both builds succeed, the deployment workflow restarts the web deployment
+and waits for its rollout before restarting the worker. Both deployments must
+use those mutable tags and `imagePullPolicy: Always`. Automatic deployments
+reject builds that are no longer the head of `main`. Main image publishing is
+serialized; GitHub may replace an older pending run with a newer one. Manual
+deployment restarts the current tags, not a selected SHA, and must not run while
+images are being published. The production environment reports deployment
+status. An existing worker deployment must be updated to remove its old Node
+command. During rolling updates, migrations must remain compatible with the
+old web and worker versions until they have been replaced.
 
 `npm run test:migrations` creates and drops a **new temporary database** using
 `DISPOSABLE_DATABASE_ADMIN_URL` and verifies the baseline, queue migration and
