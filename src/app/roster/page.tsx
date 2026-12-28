@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSession } from '@/lib/auth-client';
 import { useRouter } from 'next/navigation';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
@@ -55,13 +55,16 @@ export default function RosterPage() {
   const [search, setSearch] = useState('');
   const { toast } = useToast();
   
-  // Set initial list based on user permissions
-  const getInitialList = (): 'default' | 'user' => {
-    if (!session?.user) return 'default';
-    return session.user.isAdmin ? 'default' : 'user';
+  const [selection, setSelection] = useState<{
+    user: NonNullable<typeof session>['user'];
+    list: 'default' | 'user';
+  } | null>(null);
+  const currentList = session?.user && selection?.user === session.user
+    ? selection.list
+    : session?.user && !session.user.isAdmin ? 'user' : 'default';
+  const setCurrentList = (list: 'default' | 'user') => {
+    if (session?.user) setSelection({ user: session.user, list });
   };
-  
-  const [currentList, setCurrentList] = useState<'default' | 'user'>(getInitialList());
 
   // Redirect if not authenticated
   useEffect(() => {
@@ -70,32 +73,21 @@ export default function RosterPage() {
     }
   }, [status, router]);
 
-  // Update currentList when session changes
-  useEffect(() => {
-    if (session?.user) {
-      const newList = session.user.isAdmin ? 'default' : 'user';
-      setCurrentList(newList);
-    }
-  }, [session?.user]);
-
-  const fetchBootcampers = useCallback(async () => {
-    try {
-      const listType = session?.user ? currentList : 'default';
-      const response = await fetch(`/api/bootcampers?listType=${listType}`);
-      const data = await response.json();
-      setBootcampers(data);
-    } catch (error) {
-      console.error('Error fetching bootcampers:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [session?.user, currentList]);
+  const user = session?.user;
+  const fetchBootcampers = useCallback(() => {
+    const listType = user ? currentList : 'default';
+    return fetch(`/api/bootcampers?listType=${listType}`)
+      .then((response) => response.json())
+      .then((data) => setBootcampers(data))
+      .catch((error) => console.error('Error fetching bootcampers:', error))
+      .finally(() => setIsLoading(false));
+  }, [user, currentList]);
 
   useEffect(() => {
-    if (session?.user) {
+    if (user) {
       fetchBootcampers();
     }
-  }, [session?.user, fetchBootcampers]);
+  }, [user, fetchBootcampers]);
 
   const statusTemplate = (props: Bootcamper) => {
     const isLive = props.status === 'in_game';

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
 import {
   DropdownMenu,
@@ -18,6 +19,7 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ user }: UserMenuProps) {
+  const router = useRouter();
   const [showChangePassword, setShowChangePassword] = useState(false);
 
   return (
@@ -74,7 +76,8 @@ export function UserMenu({ user }: UserMenuProps) {
                   alert(error.message || 'Failed to sign out');
                   return;
                 }
-                window.location.assign('/');
+                router.push('/');
+                router.refresh();
               } catch (error) {
                 console.error('Failed to sign out:', error);
                 alert('Failed to sign out');

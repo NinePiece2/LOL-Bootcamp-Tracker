@@ -59,7 +59,6 @@ export function SelectBootcamperDialog({
 }: SelectBootcamperDialogProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [defaultBootcampers, setDefaultBootcampers] = useState<DefaultBootcamper[]>([]);
-  const [filteredBootcampers, setFilteredBootcampers] = useState<DefaultBootcamper[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBootcampers, setSelectedBootcampers] = useState<Set<string>>(new Set());
 
@@ -76,7 +75,15 @@ export function SelectBootcamperDialog({
     if (open) {
       (async () => {
         try {
-          const defaults = await fetchDefaultBootcampers();
+          let defaults: DefaultBootcamper[];
+          try {
+            const response = await fetch('/api/bootcampers?listType=default');
+            defaults = await response.json();
+            setDefaultBootcampers(defaults);
+          } catch (error) {
+            console.error('Error fetching default bootcampers:', error);
+            defaults = [];
+          }
 
           const res = await fetch('/api/bootcampers?listType=user');
           if (res.ok) {
@@ -87,9 +94,8 @@ export function SelectBootcamperDialog({
             });
 
             // Filter out defaults that are already in the user's list
-            const filteredDefaults = (defaults as DefaultBootcamper[]).filter((d) => !existingDefaultIds.has(d.id));
+            const filteredDefaults = defaults.filter((d) => !existingDefaultIds.has(d.id));
             setDefaultBootcampers(filteredDefaults);
-            setFilteredBootcampers(filteredDefaults);
 
             // Clear selection since we hide already-added items
             setSelectedBootcampers(new Set());
@@ -97,7 +103,6 @@ export function SelectBootcamperDialog({
           } else {
             // If user list couldn't be fetched, show all defaults (best-effort)
             setDefaultBootcampers(defaults);
-            setFilteredBootcampers(defaults);
             setSelectedBootcampers(new Set());
             form.setValue('selectedBootcamperIds', []);
           }
@@ -110,39 +115,18 @@ export function SelectBootcamperDialog({
     }
   }, [open, form]);
 
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setFilteredBootcampers(defaultBootcampers);
-    } else {
-      const query = searchQuery.toLowerCase();
-      setFilteredBootcampers(
-        defaultBootcampers.filter(
-          (bootcamper) =>
-            bootcamper.summonerName.toLowerCase().includes(query) ||
-            bootcamper.name?.toLowerCase().includes(query) ||
-            bootcamper.riotId?.toLowerCase().includes(query) ||
-            bootcamper.twitchLogin?.toLowerCase().includes(query)
-        )
-      );
-    }
-  }, [searchQuery, defaultBootcampers]);
+  const query = searchQuery.toLowerCase();
+  const filteredBootcampers = !searchQuery.trim() ? defaultBootcampers : defaultBootcampers.filter(
+    (bootcamper) =>
+      bootcamper.summonerName.toLowerCase().includes(query) ||
+      bootcamper.name?.toLowerCase().includes(query) ||
+      bootcamper.riotId?.toLowerCase().includes(query) ||
+      bootcamper.twitchLogin?.toLowerCase().includes(query)
+  );
 
   useEffect(() => {
     form.setValue('selectedBootcamperIds', Array.from(selectedBootcampers));
   }, [selectedBootcampers, form]);
-
-  const fetchDefaultBootcampers = async () => {
-    try {
-      const response = await fetch('/api/bootcampers?listType=default');
-      const data = await response.json();
-      setDefaultBootcampers(data);
-      setFilteredBootcampers(data);
-      return data;
-    } catch (error) {
-      console.error('Error fetching default bootcampers:', error);
-      return [];
-    }
-  };
 
   const handleBootcamperToggle = (bootcamper: DefaultBootcamper) => {
     setSelectedBootcampers(prev => {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
@@ -51,15 +51,17 @@ func Run(ctx context.Context, store *store.Store, queueURL, queueSchema string, 
 		for event := range worker.Events() {
 			if event.Type == bullmq.EventError || event.Type == bullmq.EventFailed {
 				if event.Job != nil {
-					log.Printf("worker job %s (%s) failed: %v", event.Job.ID, event.Job.Name, event.Err)
+					slog.Error("worker job failed after queue processing",
+						"job_id", event.Job.ID, "job_name", event.Job.Name, "error", event.Err)
 				} else {
-					log.Printf("worker error: %v", event.Err)
+					slog.Error("worker queue error", "error", event.Err)
 				}
 			}
 		}
 	}()
 	runErr := make(chan error, 1)
 	go func() { runErr <- worker.Run(context.Background()) }()
+	slog.Debug("worker is ready", "queue", QueueName, "concurrency", 5)
 	reconcile := time.NewTicker(2 * time.Minute)
 	defer reconcile.Stop()
 	outbox := time.NewTicker(2 * time.Second)
@@ -75,13 +77,13 @@ func Run(ctx context.Context, store *store.Store, queueURL, queueSchema string, 
 			return fmt.Errorf("worker stopped: %w", err)
 		case <-reconcile.C:
 			if err := scheduler.Reconcile(ctx); err != nil {
-				log.Printf("scheduler reconciliation failed: %v", err)
+				slog.Warn("scheduler reconciliation failed", "error", err)
 			}
 		case <-outbox.C:
 			for i := 0; i < 100; i++ {
 				delivered, err := store.DeliverOutbox(ctx, queue)
 				if err != nil {
-					log.Printf("outbox delivery failed: %v", err)
+					slog.Warn("outbox delivery failed", "error", err)
 					break
 				}
 				if !delivered {

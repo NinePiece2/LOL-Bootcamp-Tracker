@@ -1,17 +1,15 @@
 "use client"
 
 import * as React from "react"
+import { type ColumnFiltersState, type RowData, type SortingState, flexRender } from "@tanstack/react-table"
 import {
-  type ColumnDef,
-  type ColumnFiltersState,
-  type SortingState,
-  flexRender,
+  type LegacyColumnDef,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table"
+  useLegacyTable,
+} from "@tanstack/react-table/legacy"
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react"
 import { motion, useReducedMotion } from "framer-motion"
 
@@ -26,8 +24,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
-interface DataTableProps<TData> {
-  columns: ColumnDef<TData, unknown>[]
+interface DataTableProps<TData extends RowData> {
+  columns: LegacyColumnDef<TData, unknown>[]
   data: TData[]
   search: string
   onSearchChange: (value: string) => void
@@ -38,7 +36,7 @@ interface DataTableProps<TData> {
   highlightedRowId?: string | null
 }
 
-export function DataTable<TData>({
+export function DataTable<TData extends RowData>({
   columns,
   data,
   search,
@@ -53,7 +51,7 @@ export function DataTable<TData>({
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
   const tableBodyRef = React.useRef<HTMLTableSectionElement>(null)
   const reduceMotion = useReducedMotion()
-  const table = useReactTable({
+  const table = useLegacyTable({
     data,
     columns,
     getRowId,
@@ -61,7 +59,7 @@ export function DataTable<TData>({
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     onGlobalFilterChange: onSearchChange,
-    getColumnCanGlobalFilter: (column) => column.getCanFilter(),
+    getColumnCanGlobalFilter: (column) => "getCanFilter" in column && column.getCanFilter(),
     globalFilterFn: (row, _columnId, value: string) =>
       getSearchText(row.original).toLowerCase().includes(value.toLowerCase()),
     initialState: { pagination: { pageIndex: 0, pageSize: pageSize ?? 20 } },

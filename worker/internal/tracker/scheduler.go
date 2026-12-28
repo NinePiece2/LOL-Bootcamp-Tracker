@@ -3,6 +3,7 @@ package tracker
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -68,6 +69,7 @@ func (s *Scheduler) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("list job schedulers: %w", err)
 	}
 	desired := desiredJobs(players)
+	added, removed := 0, 0
 	for _, job := range existing {
 		if !strings.HasPrefix(job.ID, schedulerPrefix) {
 			continue
@@ -77,6 +79,7 @@ func (s *Scheduler) Reconcile(ctx context.Context) error {
 			if _, err := s.queue.RemoveJobScheduler(ctx, job.ID); err != nil {
 				return fmt.Errorf("remove obsolete scheduler %s: %w", job.ID, err)
 			}
+			removed++
 			continue
 		}
 		if job.Every == spec.every.Milliseconds() && job.Pattern == spec.pattern && job.Name == spec.name {
@@ -94,6 +97,8 @@ func (s *Scheduler) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("create scheduler %s: %w", spec.id, err)
 		}
+		added++
 	}
+	slog.Debug("worker schedulers reconciled", "active_players", len(players), "added", added, "removed", removed)
 	return nil
 }

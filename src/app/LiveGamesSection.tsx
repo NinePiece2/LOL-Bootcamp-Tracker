@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
+import Image from "next/image";
 import { formatDistanceToNow } from "date-fns";
 import { getChampionNameById } from "@/lib/utils";
 import { GameProfileLinks } from "@/components/game-profile-links";
@@ -492,10 +493,11 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                         const rawName = fetched?.championName ?? focusedSelf?.championName ?? (champId ? championNameCache[champId] : null);
                         const titleName = prettifyChampionName(rawName) || '';
                         return (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <Image
                             src={getChampionIconUrl(champId)}
                             alt={titleName || String(champId)}
+                            width={48}
+                            height={48}
                             title={titleName || undefined}
                             aria-label={titleName || undefined}
                             className="w-full h-full object-cover"
@@ -507,8 +509,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
 
                   const roleImg = roleToImageFile[role] || 'unknown.png';
                   return (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={`/positions/${roleImg}`} alt={role} className="w-8 h-8" />
+                    <Image src={`/positions/${roleImg}`} alt={role} width={32} height={32} className="w-8 h-8" />
                   );
                 })()}
               </div>
@@ -533,14 +534,15 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                 if (champId || champName) {
                   return (
                     <div className="flex items-center gap-2 bg-gray-800/60 px-2 py-1 rounded">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      {Boolean(champId) && <Image
                         src={getChampionIconUrl(champId)}
                         alt={champName || String(champId)}
+                        width={24}
+                        height={24}
                         title={champName || undefined}
                         aria-label={champName || undefined}
                         className="w-6 h-6 rounded-full border border-gray-700 bg-black"
-                      />
+                      />}
                       <span className="text-sm text-amber-300 font-medium">{champName}</span>
                     </div>
                   );
@@ -587,14 +589,15 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                               const nice = prettifyChampionName(raw) || '';
                               return (
                                 <div key={`ban-${teamId}-${ban.pickTurn}-${ban.championId}`} className="w-7 h-7 rounded-sm border border-gray-700 overflow-hidden bg-black">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
+                                  {Boolean(ban.championId) && <Image
                                     src={getChampionIconUrl(ban.championId)}
                                     alt={nice || String(ban.championId)}
+                                    width={28}
+                                    height={28}
                                     title={nice || undefined}
                                     aria-label={nice || undefined}
                                     className="w-full h-full object-cover transform scale-110"
-                                  />
+                                  />}
                                 </div>
                               );
                             })}
@@ -623,18 +626,18 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                             return (
                               <div key={p.puuid || p.summonerId || Math.random()} className={`flex items-center gap-3 p-2 rounded-md hover:bg-gray-900/40 transition ${isBootcamper ? 'ring-2 ring-amber-600/30 bg-amber-600/6' : ''}`}>
                                 <div className="flex items-center gap-2">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img src={`/positions/${roleImage}`} alt={p.inferredRole || 'Unknown'} className="w-6 h-6" />
+                                  <Image src={`/positions/${roleImage}`} alt={p.inferredRole || 'Unknown'} width={24} height={24} className="w-6 h-6" />
                                   <div className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center bg-black border border-gray-700 relative">
                                     {p.championId ? (
                                       (() => {
                                         const raw = p.championName || (p.championId ? championNameCache[p.championId] : null);
                                         const nice = prettifyChampionName(raw) || '';
                                         return (
-                                          // eslint-disable-next-line @next/next/no-img-element
-                                          <img
+                                          <Image
                                             src={getChampionIconUrl(p.championId)}
                                             alt={nice || String(p.championId)}
+                                            width={40}
+                                            height={40}
                                             title={nice || undefined}
                                             aria-label={nice || undefined}
                                             className="w-10 h-10 object-cover"
@@ -646,17 +649,13 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                     )}
                                   </div>
                                   <div className="flex flex-col items-center gap-1">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={getKeystoneIconUrl(p.perks?.perkIds)} alt="keystone-style" className="w-5 h-5" />
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={getPerkStyleIconUrl(p.perks?.perkSubStyle)} alt="perk-substyle" className="w-4 h-4" />
+                                    {Boolean(p.perks?.perkIds?.length) && <Image src={getKeystoneIconUrl(p.perks?.perkIds)} alt="keystone-style" width={20} height={20} className="w-5 h-5" />}
+                                    {Boolean(p.perks?.perkSubStyle) && <Image src={getPerkStyleIconUrl(p.perks?.perkSubStyle)} alt="perk-substyle" width={16} height={16} className="w-4 h-4" />}
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <div className="flex flex-col items-center gap-1">
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getSummonerSpellIconUrl(p.spell1Id)} alt={`spell-${p.spell1Id}`} className="w-5 h-5" />
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getSummonerSpellIconUrl(p.spell2Id)} alt={`spell-${p.spell2Id}`} className="w-5 h-5" />
+                                      {Boolean(p.spell1Id) && <Image src={getSummonerSpellIconUrl(p.spell1Id)} alt={`spell-${p.spell1Id}`} width={20} height={20} className="w-5 h-5" />}
+                                      {Boolean(p.spell2Id) && <Image src={getSummonerSpellIconUrl(p.spell2Id)} alt={`spell-${p.spell2Id}`} width={20} height={20} className="w-5 h-5" />}
                                     </div>
                                   </div>
                                 </div>
@@ -667,8 +666,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   <div className="text-xs text-gray-400 mt-0.5 flex items-center gap-2">
                                     <span className="inline-flex items-center gap-1">
                                       {/* Always show an emblem; getRankIconUrl falls back to unranked.png when tier is falsy */}
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getRankIconUrl(p.tier) || ''} alt={p.tier || 'Unranked'} className="w-4 h-4" />
+                                      <Image src={getRankIconUrl(p.tier)} alt={p.tier || 'Unranked'} width={16} height={16} className="w-4 h-4" />
                                       {(() => {
                                         const rawTier = p.tier || '';
                                         const up = rawTier ? rawTier.toUpperCase() : '';
@@ -792,12 +790,13 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                       return (
                         <span className="flex items-center gap-1 text-xs text-blue-400 font-semibold">
                           Playing:
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
+                          {Boolean(champId) && <Image
                             src={getChampionIconUrl(champId)}
                             alt={champName || String(champId)}
+                            width={20}
+                            height={20}
                             className="w-5 h-5 rounded-full border border-gray-700 bg-black"
-                          />
+                          />}
                           {champName}
                         </span>
                       );
@@ -851,14 +850,15 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                 const nice = prettifyChampionName(raw) || '';
                                 return (
                                   <div key={`ban-${teamId}-${ban.pickTurn}-${ban.championId}`} className="w-6 h-6 rounded-sm border border-gray-700 overflow-hidden bg-black">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
+                                    {Boolean(ban.championId) && <Image
                                       src={getChampionIconUrl(ban.championId)}
                                       alt={nice || String(ban.championId)}
+                                      width={24}
+                                      height={24}
                                       title={nice || undefined}
                                       aria-label={nice || undefined}
                                       className="w-full h-full object-cover transform scale-105"
-                                    />
+                                    />}
                                   </div>
                                 );
                               })}
@@ -893,10 +893,11 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   key={p.puuid || p.summonerId || Math.random()} 
                                   className={`flex items-center gap-2 p-2 rounded ${isBootcamper ? 'bg-blue-900/30 border border-blue-700' : 'hover:bg-gray-900'}`}
                                 >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
+                                  <Image
                                     src={`/positions/${roleImage}`}
                                     alt={p.inferredRole || 'Unknown'}
+                                    width={20}
+                                    height={20}
                                     className="w-5 h-5 flex-shrink-0"
                                     title={p.inferredRole || 'Unknown'}
                                   />
@@ -905,10 +906,11 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                       const raw = p.championName || (p.championId ? championNameCache[p.championId] : null);
                                       const nice = prettifyChampionName(raw) || '';
                                       return (
-                                        // eslint-disable-next-line @next/next/no-img-element
-                                        <img
+                                        <Image
                                           src={getChampionIconUrl(p.championId)}
                                           alt={nice || String(p.championId)}
+                                          width={24}
+                                          height={24}
                                           title={nice || undefined}
                                           aria-label={nice || undefined}
                                           className="w-6 h-6 rounded-full border border-gray-700 bg-black flex-shrink-0 relative"
@@ -925,31 +927,27 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   />
                                   <div className="flex items-center gap-2 flex-shrink-0">
                                   <div className="flex flex-col items-center gap-1">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={getKeystoneIconUrl(p.perks?.perkIds)} alt="keystone-style" className="w-5 h-5" />
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={getPerkStyleIconUrl(p.perks?.perkSubStyle)} alt="perk-substyle" className="w-4 h-4" />
+                                    {Boolean(p.perks?.perkIds?.length) && <Image src={getKeystoneIconUrl(p.perks?.perkIds)} alt="keystone-style" width={20} height={20} className="w-5 h-5" />}
+                                    {Boolean(p.perks?.perkSubStyle) && <Image src={getPerkStyleIconUrl(p.perks?.perkSubStyle)} alt="perk-substyle" width={16} height={16} className="w-4 h-4" />}
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <div className="flex flex-col items-center gap-1">
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getSummonerSpellIconUrl(p.spell1Id)} alt={`spell-${p.spell1Id}`} className="w-5 h-5" />
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getSummonerSpellIconUrl(p.spell2Id)} alt={`spell-${p.spell2Id}`} className="w-5 h-5" />
+                                      {Boolean(p.spell1Id) && <Image src={getSummonerSpellIconUrl(p.spell1Id)} alt={`spell-${p.spell1Id}`} width={20} height={20} className="w-5 h-5" />}
+                                      {Boolean(p.spell2Id) && <Image src={getSummonerSpellIconUrl(p.spell2Id)} alt={`spell-${p.spell2Id}`} width={20} height={20} className="w-5 h-5" />}
                                     </div>
                                   </div>
                                     {/* Always show an emblem; getRankIconUrl falls back to unranked.png when tier is falsy */}
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                      src={getRankIconUrl(p.tier) || ''}
+                                    <Image
+                                      src={getRankIconUrl(p.tier)}
                                       alt={p.tier || 'Unranked'}
+                                      width={20}
+                                      height={20}
                                       className="w-5 h-5"
                                       title={`${p.tier || 'Unranked'} ${p.division || ''}`}
                                     />
                                     <div className="flex items-center gap-2">
                                       {/* Always show an emblem; getRankIconUrl falls back to unranked.png when tier is falsy */}
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img src={getRankIconUrl(p.tier) || ''} alt={p.tier || 'Unranked'} className="w-5 h-5 object-contain" />
+                                      <Image src={getRankIconUrl(p.tier)} alt={p.tier || 'Unranked'} width={20} height={20} className="w-5 h-5 object-contain" />
                                       <div className="flex flex-col gap-0">
                                         <div className="flex items-center gap-1">
                                           {(() => {

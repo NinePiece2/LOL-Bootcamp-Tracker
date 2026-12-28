@@ -11,10 +11,11 @@ Set `BETTER_AUTH_URL` to the public application origin and
 set `credentials.betterAuthSecret` in a private Helm values file; the chart
 creates the `lol-bootcamp-auth` Secret.
 
-After registering, promote an account with:
+After registering, promote an account by username from an environment with
+access to the application database:
 
 ```bash
-npx tsx scripts/make-admin.ts <username-or-email>
+ADMIN_USERNAME=your-username npx tsx scripts/create-default-admin.ts
 ```
 
 Existing NextAuth sessions and password hashes are not migrated; users must
