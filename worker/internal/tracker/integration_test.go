@@ -14,7 +14,10 @@ import (
 	"time"
 
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/ranks"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/spectator"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/twitch"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	bullmq "github.com/taskforcesh/bullmq-go"
@@ -34,7 +37,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	config, cleanURL, err := DatabaseConfig(rawURL)
+	config, cleanURL, err := store.DatabaseConfig(rawURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +112,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(pool)
+	store := store.NewStore(pool)
 	if err := store.CheckSchema(ctx); err == nil {
 		t.Fatal("incomplete application schema was accepted")
 	}
@@ -139,7 +142,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	if err != nil || player == nil {
 		t.Fatalf("fetch canonical player: %v", err)
 	}
-	if err := store.UpdateName(ctx, player, RiotAccount{GameName: "Updated", TagLine: "KR"}); err != nil {
+	if err := store.UpdateName(ctx, player, riot.RiotAccount{GameName: "Updated", TagLine: "KR"}); err != nil {
 		t.Fatal(err)
 	}
 	entries := []ranks.Entry{{QueueType: "RANKED_SOLO_5x5", Tier: "IRON", Rank: "IV", LeaguePoints: 50, Wins: 4, Losses: 2}}
@@ -166,7 +169,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT match_data->>'matchId' FROM games WHERE id='game'`).Scan(&matchID); err != nil || matchID != "KR_123" {
 		t.Fatalf("saved match = %q, %v", matchID, err)
 	}
-	if err := store.SaveStream(ctx, player, &TwitchStream{StartedAt: time.Now(), Title: "Live"}); err != nil {
+	if err := store.SaveStream(ctx, player, &twitch.TwitchStream{StartedAt: time.Now(), Title: "Live"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveStream(ctx, player, nil); err != nil {
@@ -178,6 +181,10 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	}
 	var offline atomic.Bool
 	riotServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lol/match/v5/matches/KR_123" {
+			w.Write([]byte(`{"metadata":{"matchId":"KR_123","processed":true}}`))
+			return
+		}
 		if offline.Load() {
 			http.NotFound(w, r)
 			return
@@ -185,13 +192,14 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 		w.Write([]byte(`{"gameId":124,"gameStartTime":1700000000000,"participants":[{"teamId":100,"spell1Id":11,"championId":1}]}`))
 	}))
 	defer riotServer.Close()
-	riot, err := NewRiotClient("test-key")
+	transport := http.DefaultTransport
+	http.DefaultTransport = testAPITransport{base: transport, host: riotServer.Listener.Addr().String()}
+	defer func() { http.DefaultTransport = transport }()
+	riotClient, err := riot.NewRiotClient("test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	riot.baseURL = func(string) string { return riotServer.URL }
-	riot.interval = 0
-	processor := NewProcessor(store, riot, nil, nil)
+	processor := NewProcessor(store, riotClient, nil, nil)
 	if err := processor.checkSpectator(ctx, player); err != nil {
 		t.Fatal(err)
 	}
@@ -290,15 +298,6 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 		t.Fatalf("associated player schedulers = %d, %v", len(schedulers), err)
 	}
 
-	matchServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/lol/match/v5/matches/KR_123" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Write([]byte(`{"metadata":{"matchId":"KR_123","processed":true}}`))
-	}))
-	defer matchServer.Close()
-	riot.baseURL = func(string) string { return matchServer.URL }
 	workQueue, err := bullmq.NewQueue("worker-integration", &bullmq.QueueOptions{Backend: backend})
 	if err != nil {
 		t.Fatal(err)

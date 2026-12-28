@@ -8,18 +8,22 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/playrates"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/spectator"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/twitch"
 	bullmq "github.com/taskforcesh/bullmq-go"
 )
 
 type Processor struct {
-	store     *Store
-	riot      *RiotClient
-	twitch    *TwitchClient
-	playrates *PlayrateClient
+	store     *store.Store
+	riot      *riot.RiotClient
+	twitch    *twitch.TwitchClient
+	playrates *playrates.PlayrateClient
 }
 
-func NewProcessor(store *Store, riot *RiotClient, twitch *TwitchClient, playrates *PlayrateClient) *Processor {
+func NewProcessor(store *store.Store, riot *riot.RiotClient, twitch *twitch.TwitchClient, playrates *playrates.PlayrateClient) *Processor {
 	return &Processor{store: store, riot: riot, twitch: twitch, playrates: playrates}
 }
 
@@ -83,7 +87,7 @@ func (p *Processor) Process(ctx context.Context, job *bullmq.Job) (any, error) {
 	}
 }
 
-func (p *Processor) checkSpectator(ctx context.Context, player *Player) error {
+func (p *Processor) checkSpectator(ctx context.Context, player *store.Player) error {
 	game, err := p.riot.ActiveGame(ctx, player.Region, player.PUUID)
 	if err != nil {
 		return err

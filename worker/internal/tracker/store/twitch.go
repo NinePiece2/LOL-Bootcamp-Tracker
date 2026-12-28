@@ -1,4 +1,4 @@
-package tracker
+package store
 
 import (
 	"context"
@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/twitch"
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) SaveStream(ctx context.Context, player *Player, stream *TwitchStream) error {
+func (s *Store) SaveStream(ctx context.Context, player *Player, stream *twitch.TwitchStream) error {
 	if player.TwitchUserID == nil || player.TwitchLogin == nil {
 		return errors.New("player has no Twitch user ID or login")
 	}

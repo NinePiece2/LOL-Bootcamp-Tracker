@@ -6,16 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
 	bullmq "github.com/taskforcesh/bullmq-go"
 )
 
 const QueueName = "bootcamp-tracker"
 const schedulerPrefix = "tracker-"
-
-type scheduledPlayer struct {
-	ID        string
-	HasTwitch bool
-}
 
 type schedulerQueue interface {
 	JobSchedulers(context.Context, int64, int64, bool) ([]*bullmq.JobScheduler, error)
@@ -24,7 +20,7 @@ type schedulerQueue interface {
 }
 
 type schedulerPlayers interface {
-	ActivePlayers(context.Context) ([]scheduledPlayer, error)
+	ActivePlayers(context.Context) ([]store.ScheduledPlayer, error)
 }
 
 type Scheduler struct {
@@ -32,51 +28,8 @@ type Scheduler struct {
 	queue   schedulerQueue
 }
 
-func NewScheduler(store *Store, queue *bullmq.Queue) *Scheduler {
+func NewScheduler(store *store.Store, queue *bullmq.Queue) *Scheduler {
 	return &Scheduler{players: store, queue: queue}
-}
-
-func (s *Store) ActivePlayers(ctx context.Context) ([]scheduledPlayer, error) {
-	rows, err := s.pool.Query(ctx, `
-		WITH canonical AS MATERIALIZED (
-		  SELECT DISTINCT ON (puuid) id, puuid, is_default,
-		         twitch_user_id IS NOT NULL AND twitch_login IS NOT NULL AS has_twitch
-		  FROM bootcampers
-		  WHERE (start_date <= CURRENT_DATE
-		    AND (planned_end_date >= CURRENT_DATE OR actual_end_date >= CURRENT_DATE))
-		    OR (status = 'in_game' AND linked_to_default_id IS NULL)
-		    OR EXISTS (
-		      SELECT 1 FROM user_bootcampers AS ub WHERE ub.bootcamper_id = bootcampers.id
-		      AND ub.start_date <= now() AND (ub.planned_end_date IS NULL OR ub.planned_end_date >= now())
-		    )
-		  ORDER BY puuid, is_default DESC, created_at, id
-		), linked AS (
-		  UPDATE bootcampers AS b SET
-		    linked_to_default_id = CASE WHEN b.id = canonical.id THEN NULL ELSE canonical.id END,
-		    updated_at = now()
-		  FROM canonical
-		  WHERE b.puuid = canonical.puuid AND NOT b.is_default
-		    AND b.linked_to_default_id IS DISTINCT FROM
-		      CASE WHEN b.id = canonical.id THEN NULL ELSE canonical.id END
-		  RETURNING b.id
-		)
-		SELECT id, has_twitch FROM canonical`)
-	if err != nil {
-		return nil, fmt.Errorf("list active players: %w", err)
-	}
-	defer rows.Close()
-	var players []scheduledPlayer
-	for rows.Next() {
-		var player scheduledPlayer
-		if err := rows.Scan(&player.ID, &player.HasTwitch); err != nil {
-			return nil, fmt.Errorf("read active player: %w", err)
-		}
-		players = append(players, player)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read active players: %w", err)
-	}
-	return players, nil
 }
 
 type jobSpec struct {
@@ -86,7 +39,7 @@ type jobSpec struct {
 	data     any
 }
 
-func desiredJobs(players []scheduledPlayer) map[string]jobSpec {
+func desiredJobs(players []store.ScheduledPlayer) map[string]jobSpec {
 	jobs := map[string]jobSpec{}
 	add := func(kind, id string, interval time.Duration) {
 		key := schedulerPrefix + kind + "-" + id

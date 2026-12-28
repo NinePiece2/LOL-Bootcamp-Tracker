@@ -5,12 +5,13 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
 	bullmq "github.com/taskforcesh/bullmq-go"
 )
 
-type fakePlayers []scheduledPlayer
+type fakePlayers []store.ScheduledPlayer
 
-func (f fakePlayers) ActivePlayers(context.Context) ([]scheduledPlayer, error) { return f, nil }
+func (f fakePlayers) ActivePlayers(context.Context) ([]store.ScheduledPlayer, error) { return f, nil }
 
 type fakeQueue struct {
 	existing       []*bullmq.JobScheduler

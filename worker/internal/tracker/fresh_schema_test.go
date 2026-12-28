@@ -11,10 +11,62 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/playrates"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/twitch"
 	"github.com/jackc/pgx/v5/pgxpool"
 	bullmq "github.com/taskforcesh/bullmq-go"
 	"github.com/taskforcesh/bullmq-go/postgresbackend"
 )
+
+type testAPITransport struct {
+	base http.RoundTripper
+	host string
+}
+
+func (t testAPITransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == "id.twitch.tv" || req.URL.Host == "api.twitch.tv" ||
+		req.URL.Host == "raw.communitydragon.org" || strings.HasSuffix(req.URL.Host, ".api.riotgames.com") {
+		req = req.Clone(req.Context())
+		req.URL.Scheme = "http"
+		req.URL.Host = t.host
+		if strings.HasPrefix(req.URL.Path, "/helix/") {
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, "/helix")
+		} else if req.URL.Path == "/oauth2/token" {
+			req.URL.Path = "/token"
+		} else {
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, "/latest")
+		}
+	}
+	return t.base.RoundTrip(req)
+}
+
+func TestFreshSchemaAPITransport(t *testing.T) {
+	paths := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: testAPITransport{base: http.DefaultTransport, host: server.Listener.Addr().String()}}
+	for _, test := range []struct {
+		url, path string
+	}{
+		{"https://id.twitch.tv/oauth2/token", "/token"},
+		{"https://api.twitch.tv/helix/streams", "/streams"},
+		{"https://raw.communitydragon.org/latest/content-metadata.json", "/content-metadata.json"},
+		{"https://kr.api.riotgames.com/lol/spectator/v5/test", "/lol/spectator/v5/test"},
+	} {
+		resp, err := client.Get(test.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := <-paths; got != test.path {
+			t.Errorf("%s reached %s, want %s", test.url, got, test.path)
+		}
+	}
+}
 
 // This test is run only against a database created and destroyed by the
 // migration integration test, never against the development database.
@@ -25,7 +77,7 @@ func TestFreshApplicationSchema(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	config, queueURL, err := DatabaseConfig(rawURL)
+	config, queueURL, err := store.DatabaseConfig(rawURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,20 +132,20 @@ func TestFreshApplicationSchema(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	riot, err := NewRiotClient("test")
+	transport := http.DefaultTransport
+	http.DefaultTransport = testAPITransport{base: transport, host: server.Listener.Addr().String()}
+	defer func() { http.DefaultTransport = transport }()
+	riotClient, err := riot.NewRiotClient("test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	riot.baseURL, riot.interval = func(string) string { return server.URL }, 0
-	twitch, err := NewTwitchClient("client", "secret")
+	twitchClient, err := twitch.NewTwitchClient("client", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	twitch.apiURL, twitch.tokenURL = server.URL, server.URL+"/token"
-	playrates := NewPlayrateClient()
-	playrates.baseURL = server.URL
-	store := NewStore(pool)
-	processor := NewProcessor(store, riot, twitch, playrates)
+	playrateClient := playrates.NewPlayrateClient()
+	db := store.NewStore(pool)
+	processor := NewProcessor(db, riotClient, twitchClient, playrateClient)
 	for _, name := range []string{"playrates", "spectator", "name", "rank", "twitch"} {
 		job := &bullmq.Job{Name: name, Data: json.RawMessage(`{"bootcamperId":"canonical-test"}`)}
 		if _, err := processor.Process(ctx, job); err != nil {
@@ -124,7 +176,7 @@ func TestFreshApplicationSchema(t *testing.T) {
 	}
 	defer queue.Close()
 	for range 2 {
-		delivered, err := store.DeliverOutbox(ctx, queue)
+		delivered, err := db.DeliverOutbox(ctx, queue)
 		if err != nil || !delivered {
 			t.Fatalf("deliver outbox = %v, %v", delivered, err)
 		}
@@ -139,7 +191,7 @@ func TestFreshApplicationSchema(t *testing.T) {
 	before := spectatorCalls.Load()
 	runCtx, stop := context.WithCancel(ctx)
 	runDone := make(chan error, 1)
-	go func() { runDone <- Run(runCtx, store, queueURL, "worker_startup_queue", processor) }()
+	go func() { runDone <- Run(runCtx, db, queueURL, "worker_startup_queue", processor) }()
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	for spectatorCalls.Load() <= before {

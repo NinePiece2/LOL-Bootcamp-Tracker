@@ -24,21 +24,8 @@ on:
 
 jobs:
   go-worker:
+    name: Go worker
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     defaults:
       run:
         working-directory: worker
@@ -56,16 +43,59 @@ jobs:
           fi
       - name: Vet
         run: go vet ./...
-      - name: Test
+      - name: Run Go unit tests
         env:
           CGO_ENABLED: "1"
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -skip '^(TestPostgresStoreAndQueue|TestFreshApplicationSchema)$' ./...
       - name: Build
-        run: go build ./cmd/worker
+        run: go build .
 
-  build-and-test:
+  ui:
+    name: UI
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run UI tests
+        run: npm run test:ui
+
+      - name: Test web startup
+        run: node --test tests/start-web.test.mjs
+
+      - name: Run build
+        env:
+          CI: false
+          BETTER_AUTH_SECRET: build-only-placeholder-not-for-runtime-123456789
+          BETTER_AUTH_URL: http://localhost:3000
+        run: npm run build
+
+  integration:
+    name: Integration / ${{ matrix.suite.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - name: Go worker
+            command: ""
+          - name: database
+            command: test:db
+          - name: authentication
+            command: test:auth
+          - name: ranks
+            command: test:ranks
+          - name: migrations
+            command: test:migrations
     services:
       postgres:
         image: postgres:18
@@ -80,56 +110,29 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    defaults:
-      run:
-        working-directory: ./
-
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
+      DISPOSABLE_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/test
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        if: matrix.suite.name != 'Go worker'
         with:
           node-version: 24
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
+          cache: npm
+      - uses: actions/setup-go@v6
+        if: matrix.suite.name == 'Go worker' || matrix.suite.name == 'migrations'
         with:
           go-version-file: worker/go.mod
-
       - name: Install dependencies
+        if: matrix.suite.name != 'Go worker'
         run: npm ci
-
-      - name: Run UI tests
-        run: npm run test:ui
-
-      - name: Test web startup
-        run: node --test tests/start-web.test.mjs
-
-      - name: Run database integration tests
+      - name: Run Go integration tests
+        if: matrix.suite.name == 'Go worker'
+        working-directory: worker
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
-        run: npm run test:db
-
-      - name: Run authentication integration tests
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
-        run: npm run test:auth
-
-      - name: Run rank integration tests
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test
-        run: npm run test:ranks
-
-      - name: Test migrations on a new disposable database
-        env:
-          DISPOSABLE_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/test
-        run: npm run test:migrations
-
-      - name: Run build
-        env:
-          CI: false
-          BETTER_AUTH_SECRET: build-only-placeholder-not-for-runtime-123456789
-          BETTER_AUTH_URL: http://localhost:3000
-        run: npm run build
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -run '^TestPostgresStoreAndQueue$' ./internal/tracker
+      - name: Run integration tests
+        if: matrix.suite.name != 'Go worker'
+        run: npm run ${{ matrix.suite.command }}

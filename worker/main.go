@@ -14,6 +14,10 @@ import (
 	"github.com/taskforcesh/bullmq-go/postgresbackend"
 
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/playrates"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/twitch"
 )
 
 func main() {
@@ -36,7 +40,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	config, queueURL, err := tracker.DatabaseConfig(os.Getenv("DATABASE_URL"))
+	config, queueURL, err := store.DatabaseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
@@ -54,11 +58,11 @@ func run() error {
 		log.Print("BullMQ queue schema is ready")
 		return nil
 	}
-	riot, err := tracker.NewRiotClient(os.Getenv("RIOT_API_KEY"))
+	riotClient, err := riot.NewRiotClient(os.Getenv("RIOT_API_KEY"))
 	if err != nil {
 		return err
 	}
-	twitch, err := tracker.NewTwitchClient(os.Getenv("TWITCH_CLIENT_ID"), os.Getenv("TWITCH_CLIENT_SECRET"))
+	twitchClient, err := twitch.NewTwitchClient(os.Getenv("TWITCH_CLIENT_ID"), os.Getenv("TWITCH_CLIENT_SECRET"))
 	if err != nil {
 		return err
 	}
@@ -70,8 +74,8 @@ func run() error {
 	if err := pool.Ping(ctx); err != nil {
 		return fmt.Errorf("connect application database: %w", err)
 	}
-	store := tracker.NewStore(pool)
-	processor := tracker.NewProcessor(store, riot, twitch, tracker.NewPlayrateClient())
+	db := store.NewStore(pool)
+	processor := tracker.NewProcessor(db, riotClient, twitchClient, playrates.NewPlayrateClient())
 	log.Print("starting PostgreSQL BullMQ worker")
-	return tracker.Run(ctx, store, queueURL, queueSchema, processor)
+	return tracker.Run(ctx, db, queueURL, queueSchema, processor)
 }
