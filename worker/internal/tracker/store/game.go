@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -143,5 +144,6 @@ func (s *Store) DeliverOutbox(ctx context.Context, queue jobQueue) (bool, error)
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit outbox delivery: %w", err)
 	}
+	slog.Debug("outbox job delivered", "job_id", id, "job_name", name, "delay_ms", delay)
 	return true, nil
 }

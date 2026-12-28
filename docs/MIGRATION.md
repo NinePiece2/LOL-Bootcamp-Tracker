@@ -27,7 +27,7 @@ and must be restarted.
 CI publishes web and worker images, including tags tied to the commit SHA.
 For Kubernetes, supply the credentials to the Helm chart and install it with
 the web and worker image tags set to the same built SHA; see the
-[Kubernetes deployment instructions](../README.md#kubernetes).
+[Kubernetes deployment instructions](./DEPLOYMENT.md#kubernetes).
 After both builds succeed, the deployment workflow updates the web image and
 waits for its rollout before updating the worker. It can also be run manually
 with a full built commit SHA. Automatic deployments reject builds that are no

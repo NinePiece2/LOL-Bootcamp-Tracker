@@ -8,7 +8,7 @@ The application automatically skips Twitch EventSub subscriptions when running i
 If you need to test Twitch EventSub functionality during development, you'll need to:
 
 1. **Install ngrok**: `npm install -g ngrok` or download from https://ngrok.com
-2. **Start your dev server**: `npm run dev`
+2. **Build and start the app in production mode**: `npm run build && npm start`
 3. **Create HTTPS tunnel**: `ngrok http 3000`
 4. **Update environment variables**:
    ```bash
@@ -16,7 +16,7 @@ If you need to test Twitch EventSub functionality during development, you'll nee
    TWITCH_EVENTSUB_SECRET=your-secret-here
    ```
 5. **Add the URL to the twitch developer dashboard**
-6. **Restart your dev server**
+6. **Restart the app** so it reads the new environment variables
 
 ## Production Setup
 

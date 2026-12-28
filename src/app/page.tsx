@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/modal';
 import LiveGamesSection from './LiveGamesSection';
 import { ListSwitcher } from '@/components/list-switcher';
 import { GameProfileLinks } from '@/components/game-profile-links';
+import { useListPreference } from '@/lib/use-list-preference';
 import { Eye, EyeOff, GripVertical, X } from 'lucide-react';
 
 interface Bootcamper {
@@ -68,6 +69,10 @@ interface TwitchStream {
 
 export default function Home() {
   const { data: session } = useSession();
+  return <Dashboard key={session?.user.id ?? 'guest'} session={session} />;
+}
+
+function Dashboard({ session }: { session: ReturnType<typeof useSession>['data'] }) {
   const [bootcampers, setBootcampers] = useState<Bootcamper[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedStreamMode, setSelectedStreamMode] = useState<'all' | 'teammates'>('all');
@@ -84,69 +89,17 @@ export default function Home() {
   const [previewStreamer, setPreviewStreamer] = useState<Bootcamper | null>(null);
   const [previewPos, setPreviewPos] = useState<{ x: number; y: number } | null>(null);
   
-  const getInitialList = (): 'default' | 'user' => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('bootcamp-list-preference');
-      if (stored === 'default' || stored === 'user') {
-        return stored;
-      }
-    }
-    if (!session?.user) return 'default';
-    return session.user.isAdmin ? 'default' : 'user';
-  };
-  
-  const [currentList, setCurrentList] = useState<'default' | 'user'>(getInitialList());
+  const user = session?.user;
+  const [currentList, setCurrentList] = useListPreference(user?.isAdmin);
 
-  // Update currentList when session changes (only if no stored preference)
-  useEffect(() => {
-    if (session?.user && typeof window !== 'undefined') {
-      const stored = localStorage.getItem('bootcamp-list-preference');
-      if (!stored) {
-        const newList = session.user.isAdmin ? 'default' : 'user';
-        setCurrentList(newList);
-      }
-    }
-  }, [session?.user]);
-
-  // Persist list selection to localStorage and sync across tabs
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('bootcamp-list-preference', currentList);
-      
-      // Broadcast change to other tabs/windows
-      window.dispatchEvent(new StorageEvent('storage', {
-        key: 'bootcamp-list-preference',
-        newValue: currentList,
-      }));
-    }
-  }, [currentList]);
-
-  // Listen for changes from other tabs/windows
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'bootcamp-list-preference' && (e.newValue === 'default' || e.newValue === 'user')) {
-        setCurrentList(e.newValue);
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  const fetchData = useCallback(async () => {
-    try {
-      const listType = session?.user ? currentList : 'default';
-      const response = await fetch(`/api/bootcampers?listType=${listType}`);
-      const data = await response.json();
-      setBootcampers(data);
-    } catch (error) {
-      console.error('Error fetching data:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [session?.user, currentList]);
+  const fetchData = useCallback(() => {
+    const listType = user ? currentList : 'default';
+    return fetch(`/api/bootcampers?listType=${listType}`)
+      .then((response) => response.json())
+      .then((data) => setBootcampers(data))
+      .catch((error) => console.error('Error fetching data:', error))
+      .finally(() => setIsLoading(false));
+  }, [user, currentList]);
 
   useEffect(() => {
     fetchData();
@@ -281,23 +234,6 @@ export default function Home() {
   const streamGridRef = useRef<HTMLDivElement | null>(null);
   const computeDropRef = useRef<((x: number) => number) | null>(null);
   const addExternalRef = useRef<((id: string, idx?: number) => boolean) | null>(null);
-  const previewPortalElRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const el = document.createElement('div');
-    previewPortalElRef.current = el;
-    document.body.appendChild(el);
-    return () => {
-      if (previewPortalElRef.current) {
-        try { document.body.removeChild(previewPortalElRef.current); } catch {}
-        previewPortalElRef.current = null;
-      }
-    };
-  }, []);
-
-  
-
   // Compute drop index based on pointer X within the grid container
   // Slot-based approach: divide the container into (N + 1) equal slots (before/between/after tiles)
   const computeDropIndexFromX = useCallback((clientX: number) => {
@@ -997,7 +933,7 @@ export default function Home() {
                   />
                 )}
                 {isDragging && previewStreamer && previewPos && (
-                  previewPortalElRef.current ? createPortal(
+                  typeof document !== 'undefined' ? createPortal(
                     <div className="fixed z-[12000] pointer-events-none" style={{ left: previewPos.x, top: previewPos.y, width: 300, maxWidth: '40vw', transform: 'translate(-4px,-4px)', transition: 'transform 120ms linear' }}>
                       <div className="rounded-lg overflow-hidden ring-2 ring-purple-500/30 shadow-[0_30px_80px_rgba(0,0,0,0.85)] bg-black">
                         <iframe
@@ -1014,7 +950,7 @@ export default function Home() {
                         </div>
                       </div>
                     </div>,
-                    previewPortalElRef.current
+                    document.body
                   ) : (
                     <div className="fixed z-[12000] pointer-events-none" style={{ left: previewPos.x, top: previewPos.y, width: 300, maxWidth: '40vw', transform: 'translate(-4px,-4px)', transition: 'transform 120ms linear' }}>
                       <div className="rounded-lg overflow-hidden ring-2 ring-purple-500/30 shadow-[0_30px_80px_rgba(0,0,0,0.85)] bg-black">

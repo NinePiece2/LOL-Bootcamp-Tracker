@@ -2,7 +2,13 @@ import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { bootcampers, games, twitchStreams, userBootcampers } from './schema';
 
-const { twitchProfileImage: _image, ...playerColumns } = getTableColumns(bootcampers);
+function omitColumn<T extends object, K extends keyof T>(columns: T, key: K): Omit<T, K> {
+  const selected = { ...columns };
+  delete selected[key];
+  return selected;
+}
+
+const playerColumns = omitColumn(getTableColumns(bootcampers), 'twitchProfileImage');
 
 export function createRosterStore(db: NodePgDatabase) {
   async function withLiveActivity<T extends { id: string }>(players: T[]) {

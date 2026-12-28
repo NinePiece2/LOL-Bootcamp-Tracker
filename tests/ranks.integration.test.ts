@@ -8,6 +8,30 @@ import { createRankStore } from '../src/lib/drizzle/ranks';
 import { createBootcamperStore, isMissingAssociationTable, serializeBootcamperImage } from '../src/lib/drizzle/bootcamper';
 import { createRosterStore } from '../src/lib/drizzle/roster';
 
+test('roster queries omit profile images', async () => {
+  const pool = new Pool();
+  const queries: string[] = [];
+  Object.defineProperty(pool, 'query', {
+    value: async (config: { text: string }) => {
+      queries.push(config.text);
+      return { rows: [] };
+    },
+  });
+  try {
+    const roster = createRosterStore(drizzle(pool));
+    await roster.findDefaults({ status: null, role: null, region: null });
+    await roster.findForUser('user');
+    await roster.findLegacyForUser('user');
+    assert.equal(queries.length, 3);
+    for (const query of queries) {
+      assert.match(query, /"summoner_name"/);
+      assert.doesNotMatch(query, /"twitch_profile_image"/);
+    }
+  } finally {
+    await pool.end();
+  }
+});
+
 test('rank queries isolate user lists and count completed games', async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, 'DATABASE_URL is required for the integration test');

@@ -14,10 +14,19 @@ const nextConfig: NextConfig = {
       },
       {
         protocol: 'https',
+        hostname: 'raw.communitydragon.org',
+        pathname: '/latest/plugins/rcp-be-lol-game-data/global/default/**',
+      },
+      {
+        protocol: 'https',
         hostname: 'opgg-static.akamaized.net',
       }
     ],
   },
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  }
 };
 
 export default nextConfig;

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"io"
+	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,9 +23,42 @@ import (
 )
 
 func main() {
+	level, err := logLevel(os.Getenv("WORKER_LOG_LEVEL"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	slog.SetDefault(newLogger(os.Stdout, level))
 	if err := run(); err != nil {
-		log.Printf("worker stopped: %v", err)
+		slog.Error("worker stopped", "error", err)
 		os.Exit(1)
+	}
+}
+
+func newLogger(output io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{
+		Level: level,
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) == 0 && attr.Key == slog.TimeKey && attr.Value.Kind() == slog.KindTime {
+				return slog.String(slog.TimeKey, attr.Value.Time().Format("2006-01-02T15:04:05.000Z07:00"))
+			}
+			return attr
+		},
+	}))
+}
+
+func logLevel(value string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "debug":
+		return slog.LevelDebug, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("invalid WORKER_LOG_LEVEL %q (expected debug, info, warn, or error)", value)
 	}
 }
 
@@ -55,7 +90,7 @@ func run() error {
 		if err := postgresbackend.Migrate(ctx, postgresbackend.Options{ConnString: queueURL, Schema: queueSchema}); err != nil {
 			return fmt.Errorf("migrate BullMQ queue schema: %w", err)
 		}
-		log.Print("BullMQ queue schema is ready")
+		slog.Info("BullMQ queue schema is ready")
 		return nil
 	}
 	riotClient, err := riot.NewRiotClient(os.Getenv("RIOT_API_KEY"))
@@ -76,6 +111,6 @@ func run() error {
 	}
 	db := store.NewStore(pool)
 	processor := tracker.NewProcessor(db, riotClient, twitchClient, playrates.NewPlayrateClient())
-	log.Print("starting PostgreSQL BullMQ worker")
+	slog.Info("starting PostgreSQL BullMQ worker", "queue", tracker.QueueName, "queue_schema", queueSchema)
 	return tracker.Run(ctx, db, queueURL, queueSchema, processor)
 }

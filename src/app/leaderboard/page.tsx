@@ -3,12 +3,13 @@
 import { useEffect, useState, useRef } from 'react';
 import { useSession } from '@/lib/auth-client';
 import Image from 'next/image';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { Trophy, TrendingUp, Target } from 'lucide-react';
 import { ListSwitcher } from '@/components/list-switcher';
 import { GameProfileLinks } from '@/components/game-profile-links';
+import { useListPreference } from '@/lib/use-list-preference';
 import { Modal } from '@/components/ui/modal';
 import LiveGamesSection from '../LiveGamesSection';
 
@@ -108,57 +109,7 @@ export default function LeaderboardPage() {
     if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current);
   }, []);
   
-  // Set initial list based on localStorage or user permissions
-  const getInitialList = (): 'default' | 'user' => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('bootcamp-list-preference');
-      if (stored === 'default' || stored === 'user') {
-        return stored;
-      }
-    }
-    if (!session?.user) return 'default';
-    return session.user.isAdmin ? 'default' : 'user';
-  };
-  
-  const [currentList, setCurrentList] = useState<'default' | 'user'>(getInitialList());
-
-  // Update currentList when session changes (only if no stored preference)
-  useEffect(() => {
-    if (session?.user && typeof window !== 'undefined') {
-      const stored = localStorage.getItem('bootcamp-list-preference');
-      if (!stored) {
-        const newList = session.user.isAdmin ? 'default' : 'user';
-        setCurrentList(newList);
-      }
-    }
-  }, [session?.user]);
-
-  // Persist list selection to localStorage and sync across tabs
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('bootcamp-list-preference', currentList);
-      
-      // Broadcast change to other tabs/windows
-      window.dispatchEvent(new StorageEvent('storage', {
-        key: 'bootcamp-list-preference',
-        newValue: currentList,
-      }));
-    }
-  }, [currentList]);
-
-  // Listen for changes from other tabs/windows
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'bootcamp-list-preference' && (e.newValue === 'default' || e.newValue === 'user')) {
-        setCurrentList(e.newValue);
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
+  const [currentList, setCurrentList] = useListPreference(session?.user?.isAdmin);
 
   useEffect(() => {
     const fetchLeaderboard = async () => {
@@ -417,10 +368,12 @@ export default function LeaderboardPage() {
               rel="noopener noreferrer"
               className="hover:opacity-80 transition-opacity"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img 
+              <Image
                 src={`data:image/jpeg;base64,${props.twitchProfileImage}`}
                 alt={`${props.name || props.summonerName} profile`}
+                width={48}
+                height={48}
+                unoptimized
                 className={`w-12 h-12 rounded-full object-cover ${isStreaming ? 'ring-2 ring-red-500/60' : 'ring-2 ring-purple-500/30'}`}
               />
             </a>

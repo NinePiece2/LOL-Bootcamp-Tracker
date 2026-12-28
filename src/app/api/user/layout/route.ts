@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { userLayoutStore } from '@/lib/db';
 import { auth } from '@/lib/auth';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export async function GET(_request: NextRequest) {
+export async function GET() {
   try {
     const session = await auth();
     if (!session?.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
