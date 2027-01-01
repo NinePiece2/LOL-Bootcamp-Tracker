@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: lol-bootcamp-tracker-worker
+  namespace: {{ .Values.namespace | quote }}
   labels:
     run: lol-bootcamp-tracker-worker
 spec:
@@ -19,7 +20,7 @@ spec:
     spec:
       containers:
         - name: lol-bootcamp-tracker-worker
-          image: {{ printf "%s:%s" .Values.image.repository .Values.image.workerTag | quote }}
+          image: {{ printf "%s:%s" .Values.image.workerRepository .Values.image.workerTag | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}

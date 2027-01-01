@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   deployments: write
+  packages: write
 
 concurrency:
   group: build-and-publish-images
@@ -22,10 +23,12 @@ jobs:
         include:
           - name: web
             dockerfile: ./docker/Dockerfile
-            latest_tag: ui-latest
+            repository: ghcr.io/ninepiece2/lol-bootcamp-tracker-ui
+            latest_tag: latest
           - name: worker
             dockerfile: ./docker/Dockerfile.worker
-            latest_tag: worker-latest
+            repository: ghcr.io/ninepiece2/lol-bootcamp-tracker-worker
+            latest_tag: latest
     name: Build ${{ matrix.name }} image
     steps:
       - uses: actions/checkout@v7
@@ -45,8 +48,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           push: true
           tags: |
-            ${{ github.ref == 'refs/heads/main' && format('{0}/lol-bootcamp-tracker:{1}', 'ghcr.io/ninepiece2', matrix.latest_tag) || '' }}
-            ghcr.io/ninepiece2/lol-bootcamp-tracker:${{ matrix.name }}-${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}:{1}', matrix.repository, matrix.latest_tag) || '' }}
+            ${{ matrix.repository }}:${{ matrix.name }}-${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ secrets.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
             NEXT_PUBLIC_UMAMI_URL=${{ secrets.NEXT_PUBLIC_UMAMI_URL }}

@@ -24,6 +24,11 @@ credentials:
   twitchEventsubSecret: "your-random-eventsub-secret"
 ```
 
+The chart's `namespace` value defaults to `lol-bootcamp-tracker` and must match
+the Helm release namespace passed with `--namespace`. To use another
+namespace, set both to the same value. The production deployment workflow
+targets `lol-bootcamp-tracker` and must be updated separately if it changes.
+
 Replace every placeholder, protect the file, and do not commit it. Helm stores
 values in release history and rendered manifests contain Secret contents:
 restrict access to Helm releases and Kubernetes Secrets, protect backups,
@@ -45,21 +50,37 @@ helm upgrade --install lol-bootcamp-tracker ./Kubernetes \
   --namespace lol-bootcamp-tracker \
   --create-namespace \
   --values /path/to/private-values.yaml \
-  --set-string image.webTag=latest \
-  --set-string image.workerTag=worker \
+  --set-string image.webTag=ui-latest \
+  --set-string image.workerTag=worker-latest \
   --set-string image.pullPolicy=Always \
   --set-string app.url=https://your-domain.com \
   --set-string ingress.host=your-domain.com
 ```
 
 Set other options from `Kubernetes/values.yaml` in a separate values file or
-with Helm flags. The `image.repository` must match the Docker Hub repository
-used by the build workflow (`DOCKER_USERNAME/lol-bootcamp-tracker`). Set `app.url` and
+with Helm flags. `image.webRepository` and `image.workerRepository` default to
+the separate GHCR repositories published by the build workflow:
+`ghcr.io/ninepiece2/lol-bootcamp-tracker-ui` and
+`ghcr.io/ninepiece2/lol-bootcamp-tracker-worker`. Ensure the cluster can pull
+both images. Set `app.url` and
 `ingress.host` to the same public origin and hostname. Next.js inlines
 `NEXT_PUBLIC_*` variables at image build time; setting `app.url` at deployment
 time does not change bundled values. Set `ingress.enabled=false` if using
 another routing solution. Credential changes roll out the web and worker pods.
 Run only one worker replica per Riot API key; its limiter is process-local.
+
+The resource defaults are starting estimates for up to 50 bootcampers and
+75 accounts, not measured capacity guarantees. The web app retains memory
+headroom for Next.js and image processing; its CPU-based autoscaler targets
+70% of the CPU request per replica. Monitor pod CPU, memory, throttling,
+OOM kills, response latency and worker queue delays under real traffic, then
+adjust requests, limits and autoscaling in your values file. Account count
+does not determine the number of concurrent website visitors.
+
+The worker schedules a spectator check every minute per active account, but
+its Riot client spaces requests at least 1.2 seconds apart. With 75 active
+accounts, spectator checks alone exceed that rate, before rank and match
+requests; update delays can occur even when CPU and memory are sufficient.
 
 ### Existing installations and upgrades
 
@@ -80,11 +101,14 @@ previous certificate Secrets may remain and should be reviewed before removal.
 After both images build on `main`, the deployment workflow restarts the web
 deployment first; the web container applies pending migrations before readiness.
 It then restarts the worker. The workflow checks both deployments use the
-published `latest` and `worker` tags and `imagePullPolicy: Always`; it fails
-before restarting either deployment otherwise. For an existing installation
-using SHA-specific tags, first upgrade the Helm release with the mutable tags
-and pull policy shown above. Apply the chart's readiness probe before using the
-workflow.
+published `ui-latest` and `worker-latest` tags in their respective GHCR
+repositories and `imagePullPolicy: Always`; it fails before restarting either
+deployment otherwise. For an existing installation, ensure both images have
+been published to the new repositories before upgrading the Helm release with
+the new repository values, mutable tags, and pull policy shown above. Remove
+any old `image.repository` override and apply the chart's readiness probe
+before using the workflow. The first automatic deployment can fail its image
+check until that upgrade is complete.
 
 The workflow can also be started manually to restart the currently published
 tags; it cannot select a historical commit. Do not start it while images are

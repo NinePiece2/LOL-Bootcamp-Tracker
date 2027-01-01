@@ -10,10 +10,30 @@ credential_args=(
   --set-string credentials.twitchClientSecret=test-client-secret
   --set-string credentials.twitchEventsubSecret=test-eventsub-secret
 )
-helm lint "$chart" "${credential_args[@]}" >/dev/null
+helm lint "$chart" --namespace lol-bootcamp-tracker "${credential_args[@]}" >/dev/null
 
 render() {
-  helm template test "$chart" "${credential_args[@]}" "$@"
+  helm template test "$chart" --namespace lol-bootcamp-tracker "${credential_args[@]}" "$@"
+}
+
+assert_namespace() {
+  awk -v expected="$1" '
+    function check() {
+      if (kind != "" && namespace != expected) {
+        print "Incorrect or missing namespace for " kind > "/dev/stderr"
+        exit 1
+      }
+    }
+    /^---/ { check(); kind = ""; namespace = ""; in_metadata = 0; next }
+    /^kind: / { kind = $2; next }
+    /^metadata:$/ { in_metadata = 1; next }
+    /^[^ #]/ { in_metadata = 0 }
+    in_metadata && /^  namespace: / {
+      namespace = $2
+      gsub(/"/, "", namespace)
+    }
+    END { check() }
+  ' <<<"$2"
 }
 
 assert_absent() {
@@ -24,6 +44,19 @@ assert_absent() {
 }
 
 default="$(render)"
+assert_namespace lol-bootcamp-tracker "$default"
+custom_namespace="$(render --namespace staging --set-string namespace=staging)"
+assert_namespace staging "$custom_namespace"
+if render --namespace staging >/dev/null 2>&1; then
+  echo "Mismatched Helm release and resource namespaces should fail" >&2
+  exit 1
+fi
+if render --set-string namespace= >/dev/null 2>&1; then
+  echo "Missing namespace should fail to render" >&2
+  exit 1
+fi
+grep -q 'image: "ghcr.io/ninepiece2/lol-bootcamp-tracker-ui:ui-latest"' <<<"$default"
+grep -q 'image: "ghcr.io/ninepiece2/lol-bootcamp-tracker-worker:worker-latest"' <<<"$default"
 grep -q 'kind: HorizontalPodAutoscaler' <<<"$default"
 grep -q 'type: ClusterIP' <<<"$default"
 grep -q 'targetPort: 3000' <<<"$default"
@@ -48,7 +81,11 @@ custom="$(render \
   --set ingress.className=traefik \
   --set autoscaling.enabled=false \
   --set web.replicas=2 \
+  --set-string image.webRepository=example.com/custom-ui \
+  --set-string image.workerRepository=example.com/custom-worker \
   --set app.url=https://example.com/)"
+grep -q 'image: "example.com/custom-ui:ui-latest"' <<<"$custom"
+grep -q 'image: "example.com/custom-worker:worker-latest"' <<<"$custom"
 grep -q 'kind: Ingress' <<<"$custom"
 grep -q 'ingressClassName: "traefik"' <<<"$custom"
 grep -q 'host: "example.com"' <<<"$custom"
