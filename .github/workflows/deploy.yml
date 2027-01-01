@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for target in "ui:ui-latest" "worker:worker-latest"; do
+          for target in "ui:latest" "worker:latest"; do
             component="${target%%:*}"
             tag="${target#*:}"
             name="lol-bootcamp-tracker-$component"

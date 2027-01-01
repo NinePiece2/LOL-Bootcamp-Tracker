@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import { createRankStore } from '../src/lib/drizzle/ranks';
 import { createBootcamperStore, serializeBootcamperImage } from '../src/lib/drizzle/bootcamper';
 import { createRosterStore } from '../src/lib/drizzle/roster';
+import { createAdminStore } from '../src/lib/drizzle/admin';
 import { applyMigrations } from './apply-migrations';
 
 test('roster queries omit profile images', async () => {
@@ -141,6 +142,23 @@ test('rank queries isolate user lists and count completed games', async () => {
     assert.equal(await players.find(createdPlayer.id), null);
     await players.deleteAssociation('assoc-a');
     assert.ok(await players.find('active'));
+
+    const adminStore = createAdminStore(drizzle(pool));
+    await pool.query(`
+      UPDATE riot_accounts SET peak_solo_tier = 'GOLD', peak_solo_lp = 10, peak_solo_ladder_position = 5,
+        current_solo_tier = 'SILVER', peak_updated_at = now() WHERE id = 'active';
+      UPDATE riot_accounts SET peak_flex_tier = 'IRON' WHERE id = 'private'
+    `);
+    assert.equal(await adminStore.wipePeakRanks(), 2);
+    const wiped = await pool.query(`
+      SELECT current_solo_tier, num_nonnulls(peak_solo_tier, peak_solo_lp, peak_solo_ladder_position,
+        peak_flex_tier, peak_updated_at) AS peaks
+      FROM riot_accounts WHERE id IN ('active', 'private') ORDER BY id
+    `);
+    assert.deepEqual(wiped.rows, [
+      { current_solo_tier: 'SILVER', peaks: 0 }, { current_solo_tier: null, peaks: 0 },
+    ]);
+    assert.deepEqual((await adminStore.listUsers()).map((user) => user.username), ['a', 'b']);
   } finally {
     if (pool) await pool.end();
     if (created) await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

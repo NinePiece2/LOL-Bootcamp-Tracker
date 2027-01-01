@@ -34,6 +34,7 @@ interface DataTableProps<TData extends RowData> {
   showColumnFilters?: boolean
   pageSize?: number
   highlightedRowId?: string | null
+  itemLabel?: string
 }
 
 export function DataTable<TData extends RowData>({
@@ -46,6 +47,7 @@ export function DataTable<TData extends RowData>({
   showColumnFilters = false,
   pageSize,
   highlightedRowId,
+  itemLabel = "players",
 }: DataTableProps<TData>) {
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
@@ -92,7 +94,7 @@ export function DataTable<TData extends RowData>({
       <div className="border-b border-border p-4">
         <Input
           aria-label="Search table"
-          placeholder="Search players..."
+          placeholder={`Search ${itemLabel}...`}
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           className="max-w-sm"
@@ -159,7 +161,7 @@ export function DataTable<TData extends RowData>({
           )) : (
             <TableRow>
               <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                No players found.
+                No {itemLabel} found.
               </TableCell>
             </TableRow>
           )}
@@ -168,7 +170,7 @@ export function DataTable<TData extends RowData>({
       {pageSize && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm text-muted-foreground">
           <span>
-            {table.getFilteredRowModel().rows.length} players · Page {table.getState().pagination.pageIndex + 1} of {Math.max(table.getPageCount(), 1)}
+            {table.getFilteredRowModel().rows.length} {itemLabel} · Page {table.getState().pagination.pageIndex + 1} of {Math.max(table.getPageCount(), 1)}
           </span>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>

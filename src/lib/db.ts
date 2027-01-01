@@ -8,6 +8,7 @@ import { createTrackingStore } from './drizzle/tracking';
 import { createBootcamperStore } from './drizzle/bootcamper';
 import { createRankStore } from './drizzle/ranks';
 import { createRosterStore } from './drizzle/roster';
+import { createAdminStore } from './drizzle/admin';
 
 // Load environment variables if not already loaded
 if (!process.env.DATABASE_URL) {
@@ -33,6 +34,7 @@ export const trackingStore = createTrackingStore(drizzleDb);
 export const bootcamperStore = createBootcamperStore(drizzleDb);
 export const rankStore = createRankStore(drizzleDb);
 export const rosterStore = createRosterStore(drizzleDb);
+export const adminStore = createAdminStore(drizzleDb);
 
 if (process.env.NODE_ENV !== 'production') {
   globalForDb.pool = pool;
