@@ -29,7 +29,7 @@ jobs:
     env:
       KUBECONFIG: /root/.kube/config
       IMAGE_SHA: ${{ inputs.image_sha }}
-      IMAGE_REPOSITORY: ghcr.io/ninepiece2/lol-bootcamp-tracker
+      IMAGE_REPOSITORY_PREFIX: ghcr.io/ninepiece2/lol-bootcamp-tracker
     steps:
       - name: Validate build SHA
         if: inputs.require_main_head
@@ -56,16 +56,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for target in "ui:latest" "worker:worker"; do
+          for target in "ui:ui-latest" "worker:worker-latest"; do
             component="${target%%:*}"
             tag="${target#*:}"
             name="lol-bootcamp-tracker-$component"
+            expected_image="$IMAGE_REPOSITORY_PREFIX-$component:$tag"
             image=$(kubectl get deployment "$name" -n lol-bootcamp-tracker \
               -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$name\")].image}")
             policy=$(kubectl get deployment "$name" -n lol-bootcamp-tracker \
               -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$name\")].imagePullPolicy}")
-            if [[ "$image" != "$IMAGE_REPOSITORY:$tag" || "$policy" != "Always" ]]; then
-              echo "Deployment $name must use $IMAGE_REPOSITORY:$tag with imagePullPolicy Always; update the Helm release before deploying." >&2
+            if [[ "$image" != "$expected_image" || "$policy" != "Always" ]]; then
+              echo "Deployment $name must use $expected_image with imagePullPolicy Always; update the Helm release before deploying." >&2
               exit 1
             fi
           done

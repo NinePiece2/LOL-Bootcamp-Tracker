@@ -1,8 +1,11 @@
+namespace: lol-bootcamp-tracker
+
 image:
-  repository: ninepiece2/lol-bootcamp-tracker
+  webRepository: ghcr.io/ninepiece2/lol-bootcamp-tracker-ui
+  workerRepository: ghcr.io/ninepiece2/lol-bootcamp-tracker-worker
   pullPolicy: Always
-  webTag: ui-latest
-  workerTag: worker-latest
+  webTag: latest
+  workerTag: latest
 
 app:
   url: https://lol-bootcamp-tracker.romitsagu.com
@@ -24,7 +27,7 @@ web:
   replicas: 3
   resources:
     requests:
-      cpu: 200m
+      cpu: 100m
       memory: 256Mi
     limits:
       cpu: 500m
@@ -34,11 +37,11 @@ worker:
   replicas: 1
   resources:
     requests:
-      cpu: 300m
-      memory: 512Mi
+      cpu: 100m
+      memory: 128Mi
     limits:
-      cpu: 1000m
-      memory: 1Gi
+      cpu: 500m
+      memory: 512Mi
 
 service:
   port: 80

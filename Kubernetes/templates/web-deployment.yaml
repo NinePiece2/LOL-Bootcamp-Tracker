@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: lol-bootcamp-tracker-ui
+  namespace: {{ .Values.namespace | quote }}
   labels:
     run: lol-bootcamp-tracker-ui
 spec:
@@ -21,7 +22,7 @@ spec:
     spec:
       containers:
         - name: lol-bootcamp-tracker-ui
-          image: {{ printf "%s:%s" .Values.image.repository .Values.image.webTag | quote }}
+          image: {{ printf "%s:%s" .Values.image.webRepository .Values.image.webTag | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
