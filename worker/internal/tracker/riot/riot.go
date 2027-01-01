@@ -36,6 +36,53 @@ type RiotClient struct {
 	interval time.Duration
 	mu       sync.Mutex
 	next     time.Time
+
+	ladderMu sync.Mutex
+	ladders  map[string]ladder
+}
+
+type ladder struct {
+	points    []int
+	fetchedAt time.Time
+}
+
+const ladderTTL = 5 * time.Minute
+
+// ChallengerPosition returns the 1-based Challenger ladder placement for lp.
+func (c *RiotClient) ChallengerPosition(ctx context.Context, region, queue string, lp int) (int, error) {
+	if _, ok := regionRoutes[region]; !ok {
+		return 0, fmt.Errorf("unsupported Riot region %q", region)
+	}
+	key := region + "/" + queue
+	c.ladderMu.Lock()
+	cached, ok := c.ladders[key]
+	c.ladderMu.Unlock()
+	if !ok || time.Since(cached.fetchedAt) > ladderTTL {
+		var league struct {
+			Entries []ranks.Entry `json:"entries"`
+		}
+		path := "/lol/league/v4/challengerleagues/by-queue/" + url.PathEscape(queue)
+		if err := c.request(ctx, region, path, &league); err != nil {
+			return 0, err
+		}
+		cached = ladder{fetchedAt: time.Now()}
+		for _, entry := range league.Entries {
+			cached.points = append(cached.points, entry.LeaguePoints)
+		}
+		c.ladderMu.Lock()
+		if c.ladders == nil {
+			c.ladders = map[string]ladder{}
+		}
+		c.ladders[key] = cached
+		c.ladderMu.Unlock()
+	}
+	position := 1
+	for _, points := range cached.points {
+		if points > lp {
+			position++
+		}
+	}
+	return position, nil
 }
 
 func NewRiotClient(key string) (*RiotClient, error) {
@@ -130,6 +177,10 @@ func (c *RiotClient) Account(ctx context.Context, region, puuid string) (RiotAcc
 	route, ok := regionRoutes[region]
 	if !ok {
 		return RiotAccount{}, fmt.Errorf("unsupported Riot region %q", region)
+	}
+	// account-v1 is not served from the sea route.
+	if route == "sea" {
+		route = "asia"
 	}
 	var account RiotAccount
 	err := c.request(ctx, route, "/riot/account/v1/accounts/by-puuid/"+url.PathEscape(puuid), &account)

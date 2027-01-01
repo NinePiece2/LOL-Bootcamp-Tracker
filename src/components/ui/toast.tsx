@@ -5,6 +5,8 @@ type Toast = {
   title?: string;
   description?: string;
   variant?: 'success' | 'error' | 'info';
+  href?: string;
+  duration?: number;
 };
 
 type ToastContextValue = {
@@ -21,26 +23,30 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const toastObj: Toast = { id, ...t };
     setToasts((prev) => [toastObj, ...prev].slice(0, 5));
 
-    // Auto-remove after 4s
     setTimeout(() => {
       setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, 4000);
+    }, t.duration ?? 4000);
   }, []);
 
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div aria-live="assertive" className="fixed top-4 right-4 z-50 space-y-2">
+      <div aria-live="assertive" className="fixed top-4 right-4 z-[100] space-y-2">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`max-w-sm w-full pointer-events-auto rounded-lg shadow-lg ring-1 ring-black/5 overflow-hidden ${
+            className={`w-80 max-w-sm pointer-events-auto rounded-lg shadow-lg ring-1 ring-white/10 overflow-hidden animate-in fade-in-0 slide-in-from-right-4 ${
               t.variant === 'success' ? 'bg-green-600 text-white' : t.variant === 'error' ? 'bg-red-600 text-white' : 'bg-gray-800 text-white'
             }`}
           >
             <div className="p-3">
               {t.title && <div className="font-semibold">{t.title}</div>}
               {t.description && <div className="text-sm mt-1">{t.description}</div>}
+              {t.href && (
+                <a href={t.href} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm font-medium text-purple-300 underline">
+                  Watch
+                </a>
+              )}
             </div>
           </div>
         ))}

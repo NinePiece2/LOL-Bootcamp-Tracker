@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { bootcamperStore, rosterStore } from '@/lib/db';
-import { getRiotClient } from '@/lib/riot-api';
 import { getTwitchClient } from '@/lib/twitch-api';
-import { RiotRegion } from '@/lib/types';
 import { auth } from '@/lib/auth';
-import { isMissingAssociationTable, serializeBootcamperImage } from '@/lib/drizzle/bootcamper';
+import { accountInputSchema, accountNotFound, lookupRiotAccount } from '@/lib/accounts';
 
 function isDuplicateAssociation(error: unknown) {
   if (!(error instanceof Error) || !(error.cause instanceof Error)) return false;
@@ -16,20 +14,42 @@ function isDuplicateAssociation(error: unknown) {
 
 const createBootcamperSchema = z.object({
   name: z.string().optional(),
-  summonerName: z.string().optional(), // Made optional for default bootcamper selection
-  region: z.string().optional(), // Made optional for default bootcamper selection
+  accounts: z.array(accountInputSchema).max(10).optional(), // First one is the primary account
   twitchLogin: z.string().optional(),
   role: z.enum(['pro', 'streamer', 'rookie']).optional(),
   startDate: z.string().or(z.date()),
-  plannedEndDate: z.string().or(z.date()),
+  plannedEndDate: z.string().or(z.date()).nullable().optional(),
   listType: z.enum(['default', 'user']).optional(),
   defaultBootcamperId: z.string().optional(), // For selecting from default list
-}).refine((data) => {
-  // Either defaultBootcamperId OR summonerName+region must be provided
-  return data.defaultBootcamperId || (data.summonerName && data.region);
-}, {
-  message: "Either defaultBootcamperId or summonerName+region must be provided"
+}).refine((data) => data.defaultBootcamperId || data.accounts?.length, {
+  message: 'Either defaultBootcamperId or at least one account must be provided',
 });
+
+/** Adds a default bootcamper to the user's personal list. */
+async function addToUserList(
+  userId: string,
+  bootcamperId: string,
+  data: z.infer<typeof createBootcamperSchema>,
+) {
+  const duplicate = () => NextResponse.json({ error: 'This bootcamper is already in your list' }, { status: 400 });
+  if (await bootcamperStore.findAssociationByUserAndPlayer(userId, bootcamperId)) return duplicate();
+
+  try {
+    await bootcamperStore.createAssociation({
+      userId,
+      bootcamperId,
+      nameOverride: data.name || null,
+      startDate: new Date(data.startDate),
+      plannedEndDate: data.plannedEndDate ? new Date(data.plannedEndDate) : null,
+    });
+  } catch (error) {
+    if (isDuplicateAssociation(error)) return duplicate();
+    throw error;
+  }
+
+  const added = (await rosterStore.findForUser(userId)).find((player) => player.id === bootcamperId);
+  return NextResponse.json(added, { status: 201 });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -45,142 +65,41 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const data = createBootcamperSchema.parse(body);
 
-    // If defaultBootcamperId is provided, user is selecting from default list
     if (data.defaultBootcamperId) {
-      console.log('Creating user association to default bootcamper:', data.defaultBootcamperId);
-
-      // Fetch the default bootcamper (canonical)
       const defaultBootcamper = await bootcamperStore.find(data.defaultBootcamperId);
-
-      if (!defaultBootcamper || !defaultBootcamper.isDefault) {
+      if (!defaultBootcamper?.isDefault) {
         return NextResponse.json({ error: 'Default bootcamper not found' }, { status: 404 });
       }
+      return await addToUserList(session.user.id, defaultBootcamper.id, data);
+    }
 
-      // Try to create an association via user_bootcampers. If the table doesn't exist yet
-      // (migration not applied), fall back to the legacy behavior of creating a duplicated bootcamper row
-      try {
-        // Prevent duplicate association
-        const existingAssoc = await bootcamperStore.findAssociationByUserAndPlayer(
-          session.user.id, defaultBootcamper.id,
-        );
-
-        if (existingAssoc) {
-          return NextResponse.json({ error: 'This bootcamper is already in your list' }, { status: 400 });
-        }
-
-        const assoc = await bootcamperStore.createAssociation({
-            userId: session.user.id,
-            bootcamperId: defaultBootcamper.id,
-            nameOverride: data.name || null,
-            startDate: new Date(data.startDate),
-            plannedEndDate: new Date(data.plannedEndDate),
-        });
-
-        // Return canonical bootcamper data augmented with association details for frontend
-        const responseObj = {
-          ...defaultBootcamper,
-          name: assoc.nameOverride || defaultBootcamper.name,
-          startDate: assoc.startDate instanceof Date ? assoc.startDate.toISOString() : new Date(assoc.startDate).toISOString(),
-          plannedEndDate: assoc.plannedEndDate ? (assoc.plannedEndDate instanceof Date ? assoc.plannedEndDate.toISOString() : new Date(assoc.plannedEndDate).toISOString()) : null,
-          isDefault: false,
-          userId: session.user.id,
-          userAssociationId: assoc.id,
-          linkedToDefaultId: defaultBootcamper.id,
-        };
-
-        return NextResponse.json(serializeBootcamperImage(responseObj), { status: 201 });
-      } catch (err: unknown) {
-        if (isDuplicateAssociation(err)) {
-          return NextResponse.json({ error: 'This bootcamper is already in your list' }, { status: 400 });
-        }
-        if (isMissingAssociationTable(err)) {
-          // Fallback: create a user-specific bootcamper row (legacy behavior)
-          const userReference = await bootcamperStore.create({
-              name: data.name || defaultBootcamper.name,
-              summonerName: defaultBootcamper.summonerName,
-              summonerId: defaultBootcamper.summonerId,
-              puuid: defaultBootcamper.puuid,
-              region: defaultBootcamper.region,
-              riotId: defaultBootcamper.riotId,
-              twitchLogin: defaultBootcamper.twitchLogin,
-              twitchUserId: defaultBootcamper.twitchUserId,
-              twitchProfileImage: defaultBootcamper.twitchProfileImage,
-              role: defaultBootcamper.role, // Use default role, don't allow override
-              startDate: new Date(data.startDate),
-              plannedEndDate: new Date(data.plannedEndDate),
-              status: defaultBootcamper.status, // Sync status with default
-              isDefault: false,
-              userId: session.user.id,
-              linkedToDefaultId: defaultBootcamper.id, // Link to avoid duplicate workers
-              // Copy current rank data
-              currentSoloTier: defaultBootcamper.currentSoloTier,
-              currentSoloRank: defaultBootcamper.currentSoloRank,
-              currentSoloLP: defaultBootcamper.currentSoloLP,
-              currentSoloWins: defaultBootcamper.currentSoloWins,
-              currentSoloLosses: defaultBootcamper.currentSoloLosses,
-              currentFlexTier: defaultBootcamper.currentFlexTier,
-              currentFlexRank: defaultBootcamper.currentFlexRank,
-              currentFlexLP: defaultBootcamper.currentFlexLP,
-              currentFlexWins: defaultBootcamper.currentFlexWins,
-              currentFlexLosses: defaultBootcamper.currentFlexLosses,
-              rankUpdatedAt: defaultBootcamper.rankUpdatedAt,
-              // Copy peak rank data
-              peakSoloTier: defaultBootcamper.peakSoloTier,
-              peakSoloRank: defaultBootcamper.peakSoloRank,
-              peakSoloLP: defaultBootcamper.peakSoloLP,
-              peakFlexTier: defaultBootcamper.peakFlexTier,
-              peakFlexRank: defaultBootcamper.peakFlexRank,
-              peakFlexLP: defaultBootcamper.peakFlexLP,
-              peakUpdatedAt: defaultBootcamper.peakUpdatedAt,
-          });
-
-          console.log(`✅ Created user reference to default bootcamper (legacy fallback): ${userReference.summonerName}`);
-          console.log(`   Linked ID: ${defaultBootcamper.id} → User bootcamper ID: ${userReference.id}`);
-
-          return NextResponse.json(serializeBootcamperImage(userReference), { status: 201 });
-        }
-
-        throw err;
+    const accounts: NonNullable<Awaited<ReturnType<typeof lookupRiotAccount>>>[] = [];
+    for (const input of data.accounts!) {
+      const account = await lookupRiotAccount(input);
+      if (!account) return accountNotFound(input);
+      if (accounts.some((other) => other.puuid === account.puuid)) {
+        return NextResponse.json({ error: `${account.riotId} was entered twice` }, { status: 400 });
       }
+      accounts.push(account);
     }
 
-    // Rest of the existing code for creating new bootcampers...
-    // (The rest remains the same)
-    
-    // Rest of the code for creating new bootcampers (when not selecting from default list)
-    // Fetch summoner info from Riot API
-    const riotClient = getRiotClient();
-    let summoner;
-    let riotId: string | null = null;
-    let summonerName: string;
+    // Only admins can create default bootcampers; everything else is personal.
+    const isDefault = session.user.isAdmin && data.listType === 'default';
 
-    try {
-      // Only use Riot ID format (gameName#tagLine)
-      summoner = await riotClient.getSummonerByRiotId(
-        data.region as RiotRegion,
-        data.summonerName!
-      );
-      console.log('✅ Used Riot ID format successfully');
-      console.log('Summoner data:', summoner);
-
-      // Store the full Riot ID with tag
-      riotId = data.summonerName!.includes('#') 
-        ? data.summonerName! 
-        : `${data.summonerName!}#${(data.region as string).toUpperCase()}`;
-
-      // Extract summoner name from Riot ID or use API response
-      summonerName = summoner.name || (riotId.includes('#') ? riotId.split('#')[0] : riotId);
-    } catch (error) {
-      // If Riot ID lookup fails, return error
-      console.error('Failed to fetch summoner by Riot ID:', error);
+    const existingDefault = await bootcamperStore.findDefaultByPuuids(accounts.map((account) => account.puuid));
+    if (existingDefault && !session.user.isAdmin) {
+      // Reference the default bootcamper instead of tracking the same player twice
+      return await addToUserList(session.user.id, existingDefault.id, data);
+    }
+    if (existingDefault && isDefault) {
       return NextResponse.json(
-        { error: 'Failed to fetch summoner by Riot ID. Please use the correct format (gameName#tagLine).' },
-        { status: 400 }
+        { error: 'One of these accounts already belongs to a default bootcamper. Add it to that bootcamper instead.' },
+        { status: 409 },
       );
     }
 
-  let twitchUserId: string | undefined;
-  let twitchProfileImage: Buffer | undefined;
+    let twitchUserId: string | undefined;
+    let twitchProfileImage: Buffer | undefined;
     if (data.twitchLogin) {
       const twitchClient = getTwitchClient();
       const twitchUser = await twitchClient.getUserByLogin(data.twitchLogin);
@@ -194,7 +113,6 @@ export async function POST(request: NextRequest) {
             if (imageResponse.ok) {
               const arrayBuffer = await imageResponse.arrayBuffer();
               twitchProfileImage = Buffer.from(arrayBuffer);
-              console.log('✅ Downloaded Twitch profile image');
             }
           } catch (error) {
             console.error('Failed to download Twitch profile image:', error);
@@ -203,119 +121,30 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Check if this bootcamper already exists in the default list
-    const existingDefaultBootcamper = await bootcamperStore.findDefaultByPuuid(summoner.puuid);
-
-    if (existingDefaultBootcamper && !session.user.isAdmin) {
-      // User is trying to add someone who's already in the default list
-      // Create a reference to the default bootcamper instead (no duplicate workers)
-      console.log(`📌 Found existing default bootcamper: ${existingDefaultBootcamper.summonerName}`);
-
-      const userReference = await bootcamperStore.create({
-          name: data.name || existingDefaultBootcamper.name,
-          summonerName: existingDefaultBootcamper.summonerName,
-          summonerId: existingDefaultBootcamper.summonerId,
-          puuid: existingDefaultBootcamper.puuid,
-          region: existingDefaultBootcamper.region,
-          riotId: existingDefaultBootcamper.riotId,
-          twitchLogin: existingDefaultBootcamper.twitchLogin,
-          twitchUserId: existingDefaultBootcamper.twitchUserId,
-          twitchProfileImage: existingDefaultBootcamper.twitchProfileImage,
-          role: data.role || existingDefaultBootcamper.role,
-          startDate: new Date(data.startDate),
-          plannedEndDate: new Date(data.plannedEndDate),
-          status: existingDefaultBootcamper.status, // Sync status with default
-          isDefault: false,
-          userId: session.user.id,
-          linkedToDefaultId: existingDefaultBootcamper.id, // Link to avoid duplicate workers
-          // Copy current rank data
-          currentSoloTier: existingDefaultBootcamper.currentSoloTier,
-          currentSoloRank: existingDefaultBootcamper.currentSoloRank,
-          currentSoloLP: existingDefaultBootcamper.currentSoloLP,
-          currentSoloWins: existingDefaultBootcamper.currentSoloWins,
-          currentSoloLosses: existingDefaultBootcamper.currentSoloLosses,
-          currentFlexTier: existingDefaultBootcamper.currentFlexTier,
-          currentFlexRank: existingDefaultBootcamper.currentFlexRank,
-          currentFlexLP: existingDefaultBootcamper.currentFlexLP,
-          currentFlexWins: existingDefaultBootcamper.currentFlexWins,
-          currentFlexLosses: existingDefaultBootcamper.currentFlexLosses,
-          rankUpdatedAt: existingDefaultBootcamper.rankUpdatedAt,
-          // Copy peak rank data
-          peakSoloTier: existingDefaultBootcamper.peakSoloTier,
-          peakSoloRank: existingDefaultBootcamper.peakSoloRank,
-          peakSoloLP: existingDefaultBootcamper.peakSoloLP,
-          peakFlexTier: existingDefaultBootcamper.peakFlexTier,
-          peakFlexRank: existingDefaultBootcamper.peakFlexRank,
-          peakFlexLP: existingDefaultBootcamper.peakFlexLP,
-          peakUpdatedAt: existingDefaultBootcamper.peakUpdatedAt,
-      });
-
-      console.log(`✅ Created user reference to default bootcamper (no duplicate workers): ${userReference.summonerName}`);
-      console.log(`   Linked ID: ${existingDefaultBootcamper.id} → User bootcamper ID: ${userReference.id}`);
-
-      return NextResponse.json(serializeBootcamperImage(userReference), { status: 201 });
-    }
-
-    // Create bootcamper in database
-    // Determine if this should be a default bootcamper based on user permissions and listType
-    console.log('Creating bootcamper - listType:', data.listType);
-    console.log('User is admin:', session.user.isAdmin);
-
-    let isDefaultBootcamper = false;
-    const userId = session.user.id;
-
-    if (session.user.isAdmin) {
-      // Admins can create default bootcampers or personal ones based on listType
-      if (data.listType === 'default') {
-        isDefaultBootcamper = true;
-        // For default bootcampers, we still track which admin created them
-        // but they appear in the default list
-      } else {
-        // Admin creating a personal bootcamper
-        isDefaultBootcamper = false;
-      }
-    } else {
-      // Regular users can only create personal bootcampers
-      isDefaultBootcamper = false;
-      // Ignore listType for regular users - they can only create personal bootcampers
-    }
-
-    console.log('Final bootcamper settings:', { 
-      isDefaultBootcamper, 
-      userId, 
-      requestedListType: data.listType 
-    });
-
-    const bootcamperData = {
-      riotId,
-      summonerName,
-      summonerId: summoner.id || null,
-      puuid: summoner.puuid,
-      region: data.region!,
+    const bootcamper = await bootcamperStore.create({
       twitchLogin: data.twitchLogin,
       twitchUserId,
       twitchProfileImage,
       role: data.role,
       name: data.name || null,
       startDate: new Date(data.startDate),
-      plannedEndDate: new Date(data.plannedEndDate),
-      userId: userId, // Link to user
-      isDefault: isDefaultBootcamper, // Set based on permissions and listType
-    };
+      plannedEndDate: data.plannedEndDate ? new Date(data.plannedEndDate) : null,
+      userId: session.user.id,
+      isDefault,
+    }, accounts);
 
-    const bootcamper = await bootcamperStore.create(bootcamperData);
+    // Personal bootcampers also need to show up in the creator's list
+    if (!isDefault) {
+      await bootcamperStore.createAssociation({
+        userId: session.user.id,
+        bootcamperId: bootcamper.id,
+        startDate: bootcamper.startDate,
+        plannedEndDate: bootcamper.plannedEndDate,
+      });
+    }
 
-    console.log('Created bootcamper:', { 
-      id: bootcamper.id, 
-      isDefaultFromData: isDefaultBootcamper, 
-      userIdFromData: userId 
-    });
-
-    // Note: Worker jobs will be automatically added by the periodic sync in the worker process
-    // This happens within 10 seconds of creation, then checks every 2 minutes
-    console.log(`✅ Bootcamper created. Worker process will pick it up within 10 seconds.`);
-
-    return NextResponse.json(serializeBootcamperImage(bootcamper), { status: 201 });
+    // Worker jobs are added by the worker's periodic sync
+    return NextResponse.json(await rosterStore.findOne(bootcamper.id), { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -342,13 +171,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (session?.user && listType === 'user') {
-      try {
-        return NextResponse.json(await rosterStore.findForUser(session.user.id));
-      } catch (error) {
-        if (!isMissingAssociationTable(error)) throw error;
-        console.warn('user_bootcampers table not found, falling back to legacy user bootcamper query');
-        return NextResponse.json(await rosterStore.findLegacyForUser(session.user.id));
-      }
+      return NextResponse.json(await rosterStore.findForUser(session.user.id));
     }
 
     return NextResponse.json(await rosterStore.findDefaults({

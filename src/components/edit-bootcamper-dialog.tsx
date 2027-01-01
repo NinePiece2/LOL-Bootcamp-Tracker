@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { AccountManager } from '@/components/account-manager';
+import type { PlayerAccount } from '@/lib/players';
 
 const editBootcamperSchema = z.object({
   name: z.string().optional(),
-  riotId: z.string().optional(),
   twitchLogin: z.string().optional(),
   role: z.enum(['pro', 'streamer', 'rookie']).optional(),
   startDate: z.string(),
@@ -30,8 +31,9 @@ interface Bootcamper {
   twitchLogin?: string | null;
   role?: string | null;
   startDate: Date | string;
-  plannedEndDate: Date | string;
+  plannedEndDate: Date | string | null;
   actualEndDate?: Date | string | null;
+  accounts: PlayerAccount[];
 }
 
 interface EditBootcamperDialogProps {
@@ -51,14 +53,18 @@ export function EditBootcamperDialog({
 
   const form = useForm<EditBootcamperFormData>({
     resolver: zodResolver(editBootcamperSchema),
+    // Account changes refetch the bootcamper; keep any unsaved form edits.
+    resetOptions: { keepDirtyValues: true },
+    defaultValues: { name: '', twitchLogin: '', startDate: '', plannedEndDate: '', actualEndDate: '' },
     values: bootcamper
       ? {
           name: bootcamper.name || '',
-          riotId: bootcamper.riotId || '',
           twitchLogin: bootcamper.twitchLogin || '',
           role: (bootcamper.role as 'pro' | 'streamer' | 'rookie' | null | undefined) || undefined,
           startDate: new Date(bootcamper.startDate).toISOString().split('T')[0],
-          plannedEndDate: new Date(bootcamper.plannedEndDate).toISOString().split('T')[0],
+          plannedEndDate: bootcamper.plannedEndDate
+            ? new Date(bootcamper.plannedEndDate).toISOString().split('T')[0]
+            : '',
           actualEndDate: bootcamper.actualEndDate
             ? new Date(bootcamper.actualEndDate).toISOString().split('T')[0]
             : '',
@@ -76,6 +82,7 @@ export function EditBootcamperDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...data,
+          plannedEndDate: data.plannedEndDate || null,
           actualEndDate: data.actualEndDate || null,
         }),
       });
@@ -104,9 +111,11 @@ export function EditBootcamperDialog({
         <DialogHeader>
           <DialogTitle>Edit Bootcamper</DialogTitle>
           <DialogDescription>
-            Update {bootcamper.riotId || bootcamper.summonerName}&apos;s information
+            Update {bootcamper.name || bootcamper.riotId || bootcamper.summonerName}&apos;s information
           </DialogDescription>
         </DialogHeader>
+
+        <AccountManager bootcamperId={bootcamper.id} accounts={bootcamper.accounts} onChanged={onSuccess} />
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -118,20 +127,6 @@ export function EditBootcamperDialog({
                   <FormLabel>Display Name</FormLabel>
                   <FormControl>
                     <Input placeholder="e.g., Doublelift, Faker, etc." {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="riotId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Riot ID</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Hide on bush#KR1" {...field} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -158,7 +153,7 @@ export function EditBootcamperDialog({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Role</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value ?? ''}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select role" />
@@ -194,7 +189,7 @@ export function EditBootcamperDialog({
               name="plannedEndDate"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Planned End Date</FormLabel>
+                  <FormLabel>Planned End Date (optional)</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>

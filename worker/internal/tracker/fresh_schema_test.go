@@ -91,11 +91,13 @@ func TestFreshApplicationSchema(t *testing.T) {
 		t.Fatalf("test requires an empty migrated database: count=%d, err=%v", count, err)
 	}
 	_, err = pool.Exec(ctx, `
-		INSERT INTO bootcampers (id, puuid, region, summoner_name, start_date, planned_end_date,
-		                         is_default, twitch_login, twitch_user_id)
-		VALUES ('canonical-test', 'puuid-test', 'kr', 'Before', current_date, current_date, true, 'login', 'user');
-		INSERT INTO bootcampers (id, puuid, region, summoner_name, start_date, planned_end_date, linked_to_default_id)
-		VALUES ('reference-test', 'puuid-test', 'kr', 'Before', current_date, current_date, 'canonical-test')
+		INSERT INTO bootcampers (id, start_date, planned_end_date, is_default, twitch_login, twitch_user_id)
+		VALUES ('canonical-test', current_date, NULL, true, 'login', 'user');
+		INSERT INTO bootcampers (id, start_date, planned_end_date)
+		VALUES ('reference-test', current_date, current_date);
+		INSERT INTO riot_accounts (id, bootcamper_id, puuid, region, summoner_name, is_primary)
+		VALUES ('canonical-test', 'canonical-test', 'puuid-test', 'kr', 'Before', true),
+		       ('reference-account', 'reference-test', 'puuid-test', 'kr', 'Before', true)
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +155,7 @@ func TestFreshApplicationSchema(t *testing.T) {
 		}
 	}
 	var name, tier, status, role string
-	if err := pool.QueryRow(ctx, `SELECT summoner_name, current_solo_tier, status FROM bootcampers WHERE id='reference-test'`).
+	if err := pool.QueryRow(ctx, `SELECT summoner_name, current_solo_tier, status FROM riot_accounts WHERE id='reference-account'`).
 		Scan(&name, &tier, &status); err != nil || name != "After" || tier != "GOLD" || status != "in_game" {
 		t.Fatalf("reference update = %q %q %q, %v", name, tier, status, err)
 	}

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { trackingStore } from '@/lib/db';
 import { getRiotClient } from '@/lib/riot-api';
-import { RiotRegion, REGION_TO_PLATFORM } from '@/lib/types';
+import { RiotRegion } from '@/lib/types';
+import { accountRouting } from '@/lib/regions';
 import { auth } from '@/lib/auth';
 
 /**
@@ -34,7 +35,7 @@ export async function POST() {
     for (const bootcamper of bootcampers) {
       try {
         // Get the platform region for Account API
-        const platformRegion = REGION_TO_PLATFORM[bootcamper.region as RiotRegion];
+        const platformRegion = accountRouting(bootcamper.region as RiotRegion);
         
         // Fetch current account data using PUUID
         const accountData = await riotClient.getAccountByPuuid(platformRegion, bootcamper.puuid);

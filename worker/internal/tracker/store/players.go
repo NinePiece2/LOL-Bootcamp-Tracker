@@ -5,50 +5,57 @@ import (
 	"fmt"
 )
 
-type ScheduledPlayer struct {
-	ID        string
-	HasTwitch bool
+// Schedule lists what needs polling: Riot accounts, and bootcampers with a Twitch channel.
+type Schedule struct {
+	Accounts  []string
+	Streamers []string
 }
 
-func (s *Store) ActivePlayers(ctx context.Context) ([]ScheduledPlayer, error) {
+// ActivePlayers returns one account per (puuid, region) so a Riot account shared
+// between bootcampers is only polled once.
+func (s *Store) ActivePlayers(ctx context.Context) (Schedule, error) {
+	var schedule Schedule
 	rows, err := s.pool.Query(ctx, `
-		WITH canonical AS MATERIALIZED (
-		  SELECT DISTINCT ON (puuid) id, puuid, is_default,
-		         twitch_user_id IS NOT NULL AND twitch_login IS NOT NULL AS has_twitch
-		  FROM bootcampers
-		  WHERE (start_date <= CURRENT_DATE
-		    AND (planned_end_date >= CURRENT_DATE OR actual_end_date >= CURRENT_DATE))
-		    OR (status = 'in_game' AND linked_to_default_id IS NULL)
+		WITH active AS MATERIALIZED (
+		  SELECT b.id, b.is_default,
+		         b.twitch_user_id IS NOT NULL AND b.twitch_login IS NOT NULL AS has_twitch
+		  FROM bootcampers AS b
+		  WHERE (b.start_date <= CURRENT_DATE
+		    AND ((b.planned_end_date IS NULL AND b.actual_end_date IS NULL)
+		      OR b.planned_end_date >= CURRENT_DATE OR b.actual_end_date >= CURRENT_DATE))
 		    OR EXISTS (
-		      SELECT 1 FROM user_bootcampers AS ub WHERE ub.bootcamper_id = bootcampers.id
+		      SELECT 1 FROM riot_accounts AS a WHERE a.bootcamper_id = b.id AND a.status = 'in_game'
+		    )
+		    OR EXISTS (
+		      SELECT 1 FROM user_bootcampers AS ub WHERE ub.bootcamper_id = b.id
 		      AND ub.start_date <= now() AND (ub.planned_end_date IS NULL OR ub.planned_end_date >= now())
 		    )
-		  ORDER BY puuid, is_default DESC, created_at, id
-		), linked AS (
-		  UPDATE bootcampers AS b SET
-		    linked_to_default_id = CASE WHEN b.id = canonical.id THEN NULL ELSE canonical.id END,
-		    updated_at = now()
-		  FROM canonical
-		  WHERE b.puuid = canonical.puuid AND NOT b.is_default
-		    AND b.linked_to_default_id IS DISTINCT FROM
-		      CASE WHEN b.id = canonical.id THEN NULL ELSE canonical.id END
-		  RETURNING b.id
+		), accounts AS (
+		  SELECT DISTINCT ON (a.puuid, a.region) a.id
+		  FROM riot_accounts AS a JOIN active AS b ON b.id = a.bootcamper_id
+		  ORDER BY a.puuid, a.region, (a.status = 'in_game') DESC, b.is_default DESC, a.created_at, a.id
 		)
-		SELECT id, has_twitch FROM canonical`)
+		SELECT id, false AS twitch FROM accounts
+		UNION ALL
+		SELECT id, true FROM active WHERE has_twitch`)
 	if err != nil {
-		return nil, fmt.Errorf("list active players: %w", err)
+		return schedule, fmt.Errorf("list active players: %w", err)
 	}
 	defer rows.Close()
-	var players []ScheduledPlayer
 	for rows.Next() {
-		var player ScheduledPlayer
-		if err := rows.Scan(&player.ID, &player.HasTwitch); err != nil {
-			return nil, fmt.Errorf("read active player: %w", err)
+		var id string
+		var twitch bool
+		if err := rows.Scan(&id, &twitch); err != nil {
+			return schedule, fmt.Errorf("read active player: %w", err)
 		}
-		players = append(players, player)
+		if twitch {
+			schedule.Streamers = append(schedule.Streamers, id)
+		} else {
+			schedule.Accounts = append(schedule.Accounts, id)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read active players: %w", err)
+		return schedule, fmt.Errorf("read active players: %w", err)
 	}
-	return players, nil
+	return schedule, nil
 }

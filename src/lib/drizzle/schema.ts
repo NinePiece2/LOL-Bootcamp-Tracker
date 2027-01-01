@@ -14,7 +14,6 @@ import {
   text,
   timestamp,
   uniqueIndex,
-  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 const id = () => text('id').primaryKey().default(sql`gen_random_uuid()::text`).$defaultFn(randomUUID);
@@ -88,25 +87,34 @@ export const authVerifications = pgTable('auth_verifications', {
 
 export const bootcampers = pgTable('bootcampers', {
   id: id(),
-  riotId: text('riot_id'),
-  summonerName: text('summoner_name').notNull(),
-  summonerId: text('summoner_id'),
-  puuid: text('puuid').notNull(),
-  region: text('region').notNull(),
   twitchLogin: text('twitch_login'),
   twitchUserId: text('twitch_user_id'),
   twitchProfileImage: bytea('twitch_profile_image'),
   role: bootcamperRole('role'),
   startDate: date('start_date', { mode: 'date' }).notNull(),
-  plannedEndDate: date('planned_end_date', { mode: 'date' }).notNull(),
+  plannedEndDate: date('planned_end_date', { mode: 'date' }),
   actualEndDate: date('actual_end_date', { mode: 'date' }),
-  status: bootcamperStatus('status').notNull().default('idle'),
-  lastGameId: text('last_game_id'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   name: text('name'),
   isDefault: boolean('is_default').notNull().default(false),
   userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+});
+
+// A bootcamper can play on several Riot accounts, potentially on different servers.
+export const riotAccounts = pgTable('riot_accounts', {
+  id: id(),
+  bootcamperId: text('bootcamper_id').notNull().references(() => bootcampers.id, { onDelete: 'cascade' }),
+  puuid: text('puuid').notNull(),
+  region: text('region').notNull(),
+  riotId: text('riot_id'),
+  summonerName: text('summoner_name').notNull(),
+  summonerId: text('summoner_id'),
+  isPrimary: boolean('is_primary').notNull().default(false),
+  status: bootcamperStatus('status').notNull().default('idle'),
+  lastGameId: text('last_game_id'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
   peakSoloTier: text('peak_solo_tier'),
   peakSoloRank: text('peak_solo_rank'),
   peakSoloLP: integer('peak_solo_lp'),
@@ -125,21 +133,29 @@ export const bootcampers = pgTable('bootcampers', {
   currentFlexWins: integer('current_flex_wins'),
   currentFlexLosses: integer('current_flex_losses'),
   rankUpdatedAt: timestamp('rank_updated_at', { precision: 3 }),
-  linkedToDefaultId: text('linked_to_default_id').references((): AnyPgColumn => bootcampers.id, { onDelete: 'cascade' }),
+  // Position on the server's Challenger ladder; null outside Challenger. Peak is the best seen.
+  currentSoloLadderPosition: integer('current_solo_ladder_position'),
+  currentFlexLadderPosition: integer('current_flex_ladder_position'),
+  peakSoloLadderPosition: integer('peak_solo_ladder_position'),
+  peakFlexLadderPosition: integer('peak_flex_ladder_position'),
 }, (table) => [
-  uniqueIndex('bootcampers_puuid_user_id_key').on(table.puuid, table.userId),
+  uniqueIndex('riot_accounts_bootcamper_id_puuid_key').on(table.bootcamperId, table.puuid),
+  index('riot_accounts_puuid_idx').on(table.puuid),
 ]);
 
 export const games = pgTable('games', {
   id: id(),
   riotGameId: text('riot_game_id').notNull(),
   bootcamperId: text('bootcamper_id').notNull().references(() => bootcampers.id, { onDelete: 'cascade' }),
+  accountId: text('account_id').notNull().references(() => riotAccounts.id, { onDelete: 'cascade' }),
   startedAt: timestamp('started_at', { precision: 3 }).notNull(),
   endedAt: timestamp('ended_at', { precision: 3 }),
   status: gameStatus('status').notNull(),
   matchData: jsonb('match_data'),
 }, (table) => [
-  uniqueIndex('games_riot_game_id_bootcamper_id_key').on(table.riotGameId, table.bootcamperId),
+  // Game IDs are only unique per server, so scope them to the account.
+  uniqueIndex('games_riot_game_id_account_id_key').on(table.riotGameId, table.accountId),
+  index('games_bootcamper_id_idx').on(table.bootcamperId),
 ]);
 
 export const twitchStreams = pgTable('twitch_streams', {

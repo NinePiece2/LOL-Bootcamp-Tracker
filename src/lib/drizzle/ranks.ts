@@ -1,87 +1,83 @@
-import { and, eq, gte, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { bootcampers, twitchStreams, userBootcampers } from './schema';
+import { bootcampers, riotAccounts, twitchStreams, userBootcampers } from './schema';
 
 export function createRankStore(db: NodePgDatabase) {
+  // Leaderboards rank accounts, so each row is one account of a bootcamper.
   const playerColumns = {
-    id: bootcampers.id,
-    riotId: bootcampers.riotId,
-    summonerName: bootcampers.summonerName,
+    id: riotAccounts.id,
+    bootcamperId: bootcampers.id,
+    riotId: riotAccounts.riotId,
+    summonerName: riotAccounts.summonerName,
     name: bootcampers.name,
-    summonerId: bootcampers.summonerId,
-    puuid: bootcampers.puuid,
-    region: bootcampers.region,
+    region: riotAccounts.region,
     twitchLogin: bootcampers.twitchLogin,
-    twitchUserId: bootcampers.twitchUserId,
     twitchProfileImage: bootcampers.twitchProfileImage,
     role: bootcampers.role,
-    startDate: bootcampers.startDate,
-    plannedEndDate: bootcampers.plannedEndDate,
-    actualEndDate: bootcampers.actualEndDate,
-    status: bootcampers.status,
-    peakSoloTier: bootcampers.peakSoloTier,
-    peakSoloRank: bootcampers.peakSoloRank,
-    peakSoloLP: bootcampers.peakSoloLP,
-    peakFlexTier: bootcampers.peakFlexTier,
-    peakFlexRank: bootcampers.peakFlexRank,
-    peakFlexLP: bootcampers.peakFlexLP,
-    peakUpdatedAt: bootcampers.peakUpdatedAt,
-    currentSoloTier: bootcampers.currentSoloTier,
-    currentSoloRank: bootcampers.currentSoloRank,
-    currentSoloLP: bootcampers.currentSoloLP,
-    currentSoloWins: bootcampers.currentSoloWins,
-    currentSoloLosses: bootcampers.currentSoloLosses,
-    currentFlexTier: bootcampers.currentFlexTier,
-    currentFlexRank: bootcampers.currentFlexRank,
-    currentFlexLP: bootcampers.currentFlexLP,
-    currentFlexWins: bootcampers.currentFlexWins,
-    currentFlexLosses: bootcampers.currentFlexLosses,
-    rankUpdatedAt: bootcampers.rankUpdatedAt,
-    linkedToDefaultId: bootcampers.linkedToDefaultId,
+    status: riotAccounts.status,
+    peakSoloTier: riotAccounts.peakSoloTier,
+    peakSoloRank: riotAccounts.peakSoloRank,
+    peakSoloLP: riotAccounts.peakSoloLP,
+    peakSoloLadderPosition: riotAccounts.peakSoloLadderPosition,
+    peakFlexTier: riotAccounts.peakFlexTier,
+    peakFlexRank: riotAccounts.peakFlexRank,
+    peakFlexLP: riotAccounts.peakFlexLP,
+    peakFlexLadderPosition: riotAccounts.peakFlexLadderPosition,
+    currentSoloTier: riotAccounts.currentSoloTier,
+    currentSoloRank: riotAccounts.currentSoloRank,
+    currentSoloLP: riotAccounts.currentSoloLP,
+    currentSoloWins: riotAccounts.currentSoloWins,
+    currentSoloLosses: riotAccounts.currentSoloLosses,
+    currentSoloLadderPosition: riotAccounts.currentSoloLadderPosition,
+    currentFlexTier: riotAccounts.currentFlexTier,
+    currentFlexRank: riotAccounts.currentFlexRank,
+    currentFlexLP: riotAccounts.currentFlexLP,
+    currentFlexWins: riotAccounts.currentFlexWins,
+    currentFlexLosses: riotAccounts.currentFlexLosses,
+    currentFlexLadderPosition: riotAccounts.currentFlexLadderPosition,
   };
-  // Keep the outer reference qualified in Drizzle's single-table selects.
+  // Keep the outer reference qualified in Drizzle's selects.
   const completedGames = sql<number>`(
     select count(*)::int from "games"
-    where "games"."bootcamper_id" = "bootcampers"."id" and "games"."status" = 'completed'
+    where "games"."account_id" = "riot_accounts"."id" and "games"."status" = 'completed'
   )`.mapWith(Number);
 
   return {
     async findForUser(userId: string) {
       const rows = await db.select({
-        association: userBootcampers,
-        bootcamper: playerColumns,
+        nameOverride: userBootcampers.nameOverride,
+        account: playerColumns,
         completedGames,
       }).from(userBootcampers)
         .innerJoin(bootcampers, eq(userBootcampers.bootcamperId, bootcampers.id))
+        .innerJoin(riotAccounts, eq(riotAccounts.bootcamperId, bootcampers.id))
         .where(eq(userBootcampers.userId, userId));
-      return rows.map(({ association, bootcamper, completedGames: count }) => ({
-        ...association,
-        bootcamper: { ...bootcamper, _count: { games: count } },
+      return rows.map(({ nameOverride, account, completedGames: gamesPlayed }) => ({
+        ...account,
+        name: nameOverride || account.name,
+        gamesPlayed,
       }));
     },
     async findDefaults(now: Date) {
-      const rows = await db.select({ bootcamper: playerColumns, completedGames })
+      const rows = await db.select({ account: playerColumns, completedGames })
         .from(bootcampers)
+        .innerJoin(riotAccounts, eq(riotAccounts.bootcamperId, bootcampers.id))
         .where(and(
           eq(bootcampers.isDefault, true),
           lte(bootcampers.startDate, now),
-          or(gte(bootcampers.plannedEndDate, now), gte(bootcampers.actualEndDate, now)),
+          or(
+            // No planned end means the bootcamp is open-ended.
+            and(isNull(bootcampers.plannedEndDate), isNull(bootcampers.actualEndDate)),
+            gte(bootcampers.plannedEndDate, now),
+            gte(bootcampers.actualEndDate, now),
+          ),
         ));
-      return rows.map(({ bootcamper, completedGames: count }) => ({
-        ...bootcamper,
-        _count: { games: count },
-      }));
+      return rows.map(({ account, completedGames: gamesPlayed }) => ({ ...account, gamesPlayed }));
     },
-    async findCompletedCount(id: string) {
-      const [row] = await db.select({ completedGames }).from(bootcampers)
-        .where(eq(bootcampers.id, id)).limit(1);
-      return row ? { _count: { games: row.completedGames } } : null;
-    },
-    async isLive(bootcamperId: string) {
-      const [row] = await db.select({ id: twitchStreams.id }).from(twitchStreams)
-        .where(and(eq(twitchStreams.bootcamperId, bootcamperId), eq(twitchStreams.live, true)))
-        .limit(1);
-      return !!row;
+    async findLiveStreamerIds() {
+      const rows = await db.selectDistinct({ bootcamperId: twitchStreams.bootcamperId })
+        .from(twitchStreams).where(eq(twitchStreams.live, true));
+      return new Set(rows.map((row) => row.bootcamperId));
     },
   };
 }

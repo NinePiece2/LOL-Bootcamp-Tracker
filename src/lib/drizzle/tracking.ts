@@ -1,6 +1,6 @@
 import { and, desc, eq, ne } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { bootcampers, twitchStreams } from './schema';
+import { bootcampers, riotAccounts, twitchStreams } from './schema';
 
 export function createTrackingStore(db: NodePgDatabase) {
   const twitchPlayer = {
@@ -41,18 +41,18 @@ export function createTrackingStore(db: NodePgDatabase) {
     },
     async findPlayersWithPuuid() {
       return db.select({
-        id: bootcampers.id,
-        puuid: bootcampers.puuid,
-        summonerName: bootcampers.summonerName,
-        riotId: bootcampers.riotId,
-        region: bootcampers.region,
-      }).from(bootcampers).where(ne(bootcampers.puuid, ''));
+        id: riotAccounts.id,
+        puuid: riotAccounts.puuid,
+        summonerName: riotAccounts.summonerName,
+        riotId: riotAccounts.riotId,
+        region: riotAccounts.region,
+      }).from(riotAccounts).where(ne(riotAccounts.puuid, ''));
     },
-    async updatePlayerName(id: string, summonerName: string, riotId: string) {
-      const [updated] = await db.update(bootcampers)
+    async updatePlayerName(accountId: string, summonerName: string, riotId: string) {
+      const [updated] = await db.update(riotAccounts)
         .set({ summonerName, riotId, updatedAt: new Date() })
-        .where(eq(bootcampers.id, id)).returning({ id: bootcampers.id });
-      if (!updated) throw new Error(`Bootcamper ${id} not found`);
+        .where(eq(riotAccounts.id, accountId)).returning({ id: riotAccounts.id });
+      if (!updated) throw new Error(`Riot account ${accountId} not found`);
     },
   };
 }

@@ -21,7 +21,7 @@ type schedulerQueue interface {
 }
 
 type schedulerPlayers interface {
-	ActivePlayers(context.Context) ([]store.ScheduledPlayer, error)
+	ActivePlayers(context.Context) (store.Schedule, error)
 }
 
 type Scheduler struct {
@@ -40,19 +40,19 @@ type jobSpec struct {
 	data     any
 }
 
-func desiredJobs(players []store.ScheduledPlayer) map[string]jobSpec {
+func desiredJobs(schedule store.Schedule) map[string]jobSpec {
 	jobs := map[string]jobSpec{}
-	add := func(kind, id string, interval time.Duration) {
+	add := func(kind, field, id string, interval time.Duration) {
 		key := schedulerPrefix + kind + "-" + id
-		jobs[key] = jobSpec{id: key, name: kind, every: interval, data: map[string]string{"bootcamperId": id}}
+		jobs[key] = jobSpec{id: key, name: kind, every: interval, data: map[string]string{field: id}}
 	}
-	for _, player := range players {
-		add("spectator", player.ID, time.Minute)
-		add("name", player.ID, time.Hour)
-		add("rank", player.ID, 5*time.Minute)
-		if player.HasTwitch {
-			add("twitch", player.ID, time.Minute)
-		}
+	for _, id := range schedule.Accounts {
+		add("spectator", "accountId", id, time.Minute)
+		add("name", "accountId", id, time.Hour)
+		add("rank", "accountId", id, 5*time.Minute)
+	}
+	for _, id := range schedule.Streamers {
+		add("twitch", "bootcamperId", id, time.Minute)
 	}
 	key := schedulerPrefix + "playrates"
 	jobs[key] = jobSpec{id: key, name: "playrates", pattern: "0 0 * * *", data: map[string]string{}}
@@ -99,6 +99,7 @@ func (s *Scheduler) Reconcile(ctx context.Context) error {
 		}
 		added++
 	}
-	slog.Debug("worker schedulers reconciled", "active_players", len(players), "added", added, "removed", removed)
+	slog.Debug("worker schedulers reconciled", "active_accounts", len(players.Accounts),
+		"active_streamers", len(players.Streamers), "added", added, "removed", removed)
 	return nil
 }
