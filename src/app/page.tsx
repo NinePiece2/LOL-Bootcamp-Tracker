@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { useSession } from '@/lib/auth-client';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Modal } from '@/components/ui/modal';
@@ -11,67 +11,10 @@ import { ListSwitcher } from '@/components/list-switcher';
 import { GameProfileLinks } from '@/components/game-profile-links';
 import { MAX_STREAMS, STREAM_DRAG_TYPE, StreamStage } from '@/components/stream-stage';
 import { useListPreference } from '@/lib/use-list-preference';
-import type { PlayerAccount } from '@/lib/players';
 import { regionLabel } from '@/lib/regions';
+import type { DashboardBootcamper as Bootcamper } from '@/lib/app-types';
+import { useBootcamperData } from '@/components/bootcamper-data-context';
 import { Check, GripVertical, Play, RotateCcw, X } from 'lucide-react';
-
-interface Bootcamper {
-  id: string;
-  name?: string | null;
-  summonerName: string;
-  region: string;
-  riotId: string | null;
-  accountId: string | null;
-  accounts: PlayerAccount[];
-  twitchLogin: string | null;
-  role: string | null;
-  status: string;
-  games: Game[];
-  twitchStreams: TwitchStream[];
-}
-
-interface Perks{
-  perkIds: number[];
-  perkStyle: number;
-  perkSubStyle: number;
-}
-
-interface Game {
-  id: string;
-  riotGameId: string;
-  startedAt: string;
-  endedAt: string | null;
-  status: string;
-  matchData?: {
-    participants?: Array<{
-      puuid: string;
-      summonerId?: string;
-      summonerName?: string | null;
-      riotId?: string | null;
-      riotIdGameName?: string | null;
-      riotIdTagline?: string | null;
-      championId: number;
-      championName?: string | null;
-      spell1Id: number;
-      spell2Id: number;
-      teamId: number;
-      rank?: string | null;
-      tier?: string | null;
-      division?: string | null;
-      leaguePoints?: number;
-      inferredRole?: string;
-      perks: Perks;
-    }>;
-  };
-}
-
-interface TwitchStream {
-  id: string;
-  streamUrl: string;
-  live: boolean;
-  title: string | null;
-  startedAt: string | null;
-}
 
 // Same surface as .card-modern, minus its backdrop blur, which would offset the fixed drag preview.
 const surfaceClass = 'rounded-xl border border-gray-700/50 bg-gradient-to-br from-[#0a0a0a] to-[#1a1a1a] shadow-[0_8px_32px_rgba(0,0,0,0.3)]';
@@ -85,8 +28,7 @@ export default function Home() {
 }
 
 function Dashboard({ session }: { session: ReturnType<typeof useSession>['data'] }) {
-  const [bootcampers, setBootcampers] = useState<Bootcamper[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { bootcampers, isLoading } = useBootcamperData();
   const [teammatesOnly, setTeammatesOnly] = useState(false);
   const [selectedLobbyId, setSelectedLobbyId] = useState<string | null>(null);
   const [selectedStreamers, setSelectedStreamers] = useState<string[]>([]);
@@ -97,22 +39,6 @@ function Dashboard({ session }: { session: ReturnType<typeof useSession>['data']
 
   const user = session?.user;
   const [currentList, setCurrentList] = useListPreference(user?.isAdmin);
-
-  const fetchData = useCallback(() => {
-    const listType = user ? currentList : 'default';
-    return fetch(`/api/bootcampers?listType=${listType}`)
-      .then((response) => response.json())
-      .then((data) => setBootcampers(data))
-      .catch((error) => console.error('Error fetching data:', error))
-      .finally(() => setIsLoading(false));
-  }, [user, currentList]);
-
-  useEffect(() => {
-    fetchData();
-    // Refresh data every 30 seconds
-    const interval = setInterval(fetchData, 30000);
-    return () => clearInterval(interval);
-  }, [fetchData]);
 
   // Load saved layout for authenticated users
   useEffect(() => {
@@ -165,7 +91,7 @@ function Dashboard({ session }: { session: ReturnType<typeof useSession>['data']
   const gameGroups = new Map<string, Bootcamper[]>();
   for (const bootcamper of liveStreamers) {
     const game = bootcamper.games?.[0];
-    if (bootcamper.status !== 'in_game' || game?.status !== 'in_progress') continue;
+    if (bootcamper.status !== 'in_game' || game?.status !== 'in_progress' || !game.riotGameId) continue;
     gameGroups.set(game.riotGameId, [...(gameGroups.get(game.riotGameId) ?? []), bootcamper]);
   }
   const teammateStreamers = [...gameGroups.values()].find((group) => group.length > 1) ?? [];

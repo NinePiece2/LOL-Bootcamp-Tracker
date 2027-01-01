@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHmac } from 'crypto';
 import { trackingStore } from '@/lib/db';
+import { verifyTwitchEventSubSignature } from '@/lib/twitch-eventsub';
 import {
   TwitchStreamOnlineEvent,
   TwitchStreamOfflineEvent,
 } from '@/lib/types';
-
-const TWITCH_EVENTSUB_SECRET = process.env.TWITCH_EVENTSUB_SECRET || '';
 
 interface TwitchEventSubNotification {
   subscription: {
@@ -32,26 +30,6 @@ interface TwitchEventSubChallenge {
     condition: Record<string, string>;
     created_at: string;
   };
-}
-
-/**
- * Verify Twitch EventSub signature
- */
-function verifySignature(request: NextRequest, body: string): boolean {
-  const messageId = request.headers.get('twitch-eventsub-message-id');
-  const timestamp = request.headers.get('twitch-eventsub-message-timestamp');
-  const signature = request.headers.get('twitch-eventsub-message-signature');
-
-  if (!messageId || !timestamp || !signature) {
-    return false;
-  }
-
-  const message = messageId + timestamp + body;
-  const hmac = createHmac('sha256', TWITCH_EVENTSUB_SECRET);
-  hmac.update(message);
-  const expectedSignature = 'sha256=' + hmac.digest('hex');
-
-  return signature === expectedSignature;
 }
 
 /**
@@ -108,10 +86,16 @@ async function handleStreamOffline(event: TwitchStreamOfflineEvent) {
 
 export async function POST(request: NextRequest) {
   try {
+    const secret = process.env.TWITCH_EVENTSUB_SECRET;
+    if (!secret) {
+      console.error('TWITCH_EVENTSUB_SECRET is not configured');
+      return NextResponse.json({ error: 'Webhook verification is not configured' }, { status: 500 });
+    }
+
     const body = await request.text();
 
     // Verify signature
-    if (!verifySignature(request, body)) {
+    if (!verifyTwitchEventSubSignature(request.headers, body, secret)) {
       console.error('Invalid signature');
       return NextResponse.json({ error: 'Invalid signature' }, { status: 403 });
     }

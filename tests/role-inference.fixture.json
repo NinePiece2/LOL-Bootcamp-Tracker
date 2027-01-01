@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "name": "summoner spells prioritize each role",
+      "participants": [
+        { "puuid": "jungler", "teamId": 100, "championId": 1, "spell1Id": 11, "spell2Id": 4 },
+        { "puuid": "top", "teamId": 100, "championId": 2, "spell1Id": 4, "spell2Id": 12 },
+        { "puuid": "mid", "teamId": 100, "championId": 3, "spell1Id": 14, "spell2Id": 4 },
+        { "puuid": "adc", "teamId": 100, "championId": 4, "spell1Id": 7, "spell2Id": 4 },
+        { "puuid": "support", "teamId": 100, "championId": 5, "spell1Id": 3, "spell2Id": 4 }
+      ],
+      "playrates": {
+        "1": { "top": 0, "jungle": 0, "middle": 0, "bottom": 0, "utility": 0 },
+        "2": { "top": 100, "jungle": 0, "middle": 0, "bottom": 0, "utility": 0 },
+        "3": { "top": 0, "jungle": 0, "middle": 100, "bottom": 0, "utility": 0 },
+        "4": { "top": 0, "jungle": 0, "middle": 0, "bottom": 100, "utility": 0 },
+        "5": { "top": 0, "jungle": 0, "middle": 0, "bottom": 0, "utility": 100 }
+      },
+      "expected": {
+        "jungler": "JUNGLE",
+        "top": "TOP",
+        "mid": "MIDDLE",
+        "adc": "BOTTOM",
+        "support": "UTILITY"
+      }
+    },
+    {
+      "name": "anonymous players receive stable keys and fallback roles",
+      "participants": [
+        { "puuid": "", "teamId": 200, "championId": 0, "spell1Id": 4, "spell2Id": 6 },
+        { "puuid": "", "teamId": 200, "championId": 0, "spell1Id": 4, "spell2Id": 6 },
+        { "puuid": "", "teamId": 200, "championId": 0, "spell1Id": 4, "spell2Id": 6 },
+        { "puuid": "", "teamId": 200, "championId": 0, "spell1Id": 4, "spell2Id": 6 },
+        { "puuid": "", "teamId": 200, "championId": 0, "spell1Id": 4, "spell2Id": 6 }
+      ],
+      "playrates": {},
+      "expected": {
+        "anon_0": "TOP",
+        "anon_1": "MIDDLE",
+        "anon_2": "BOTTOM",
+        "anon_3": "UTILITY",
+        "anon_4": "MIDDLE"
+      }
+    }
+  ]
+}

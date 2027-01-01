@@ -8,6 +8,7 @@
     "start": "sh scripts/start-web.sh next start",
     "lint": "eslint",
     "test:ui": "tsx --test tests/data-table.test.tsx",
+    "test:eventsub": "tsx --test tests/twitch-eventsub.test.ts",
     "test:db": "tsx --test tests/drizzle.integration.test.ts",
     "test:auth": "tsx --test tests/auth.integration.test.ts",
     "test:ranks": "tsx --test tests/ranks.integration.test.ts",

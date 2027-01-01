@@ -38,6 +38,17 @@ export const accountNotFound = (input: { riotId: string; region: string }) => Ne
   { status: 400 },
 );
 
+export async function authorizeAdmin() {
+  const session = await auth();
+  if (!session?.user) {
+    return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  }
+  if (!session.user.isAdmin) {
+    return { error: NextResponse.json({ error: 'Forbidden - admin only' }, { status: 403 }) };
+  }
+  return { session };
+}
+
 /** Default bootcampers are admin-only; others can be edited by their owner or an admin. */
 export async function authorizeBootcamperEdit(id: string) {
   const session = await auth();
