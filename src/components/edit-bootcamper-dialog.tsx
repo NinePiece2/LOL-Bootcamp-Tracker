@@ -10,7 +10,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AccountManager } from '@/components/account-manager';
-import type { PlayerAccount } from '@/lib/players';
+import type { EditableBootcamper } from '@/lib/app-types';
 
 const editBootcamperSchema = z.object({
   name: z.string().optional(),
@@ -23,21 +23,8 @@ const editBootcamperSchema = z.object({
 
 type EditBootcamperFormData = z.infer<typeof editBootcamperSchema>;
 
-interface Bootcamper {
-  id: string;
-  name?: string | null;
-  summonerName: string;
-  riotId?: string | null;
-  twitchLogin?: string | null;
-  role?: string | null;
-  startDate: Date | string;
-  plannedEndDate: Date | string | null;
-  actualEndDate?: Date | string | null;
-  accounts: PlayerAccount[];
-}
-
 interface EditBootcamperDialogProps {
-  bootcamper: Bootcamper | null;
+  bootcamper: EditableBootcamper | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: () => void;

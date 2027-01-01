@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/playrates"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/ranks"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/spectator"
@@ -19,10 +18,39 @@ import (
 )
 
 type Processor struct {
-	store     *store.Store
-	riot      *riot.RiotClient
-	twitch    *twitch.TwitchClient
-	playrates *playrates.PlayrateClient
+	store     processorStore
+	riot      processorRiotClient
+	twitch    processorTwitchClient
+	playrates processorPlayrateClient
+}
+
+type processorStore interface {
+	Account(context.Context, string) (*store.Account, error)
+	Streamer(context.Context, string) (*store.Streamer, error)
+	UpdateName(context.Context, *store.Account, riot.RiotAccount) error
+	SaveMatch(context.Context, *store.Account, string, []byte) error
+	SaveRanks(context.Context, *store.Account, []ranks.Entry, map[string]*int) error
+	Playrates(context.Context) (map[int]spectator.Playrates, error)
+	SavePlayrates(context.Context, map[int]spectator.Playrates, string) error
+	SaveStream(context.Context, *store.Streamer, *twitch.TwitchStream) error
+	StartGame(context.Context, *store.Account, string, time.Time, []byte) error
+	EndGame(context.Context, *store.Account) error
+}
+
+type processorRiotClient interface {
+	ChallengerPosition(context.Context, string, string, int) (int, error)
+	ActiveGame(context.Context, string, string) (map[string]any, error)
+	LeagueEntries(context.Context, string, string) ([]ranks.Entry, error)
+	Account(context.Context, string, string) (riot.RiotAccount, error)
+	Match(context.Context, string, string) (json.RawMessage, error)
+}
+
+type processorTwitchClient interface {
+	Stream(context.Context, string) (*twitch.TwitchStream, error)
+}
+
+type processorPlayrateClient interface {
+	Fetch(context.Context) (map[int]spectator.Playrates, string, error)
 }
 
 type jobData struct {
@@ -31,7 +59,7 @@ type jobData struct {
 	GameID       string `json:"gameId"`
 }
 
-func NewProcessor(store *store.Store, riot *riot.RiotClient, twitch *twitch.TwitchClient, playrates *playrates.PlayrateClient) *Processor {
+func NewProcessor(store processorStore, riot processorRiotClient, twitch processorTwitchClient, playrates processorPlayrateClient) *Processor {
 	return &Processor{store: store, riot: riot, twitch: twitch, playrates: playrates}
 }
 

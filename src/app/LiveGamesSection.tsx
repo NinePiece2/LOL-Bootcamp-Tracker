@@ -3,65 +3,13 @@ import Image from "next/image";
 import { formatDistanceToNow } from "date-fns";
 import { getChampionNameById } from "@/lib/utils";
 import { GameProfileLinks } from "@/components/game-profile-links";
-
-interface Perks{
-  perkIds: number[];
-  perkStyle: number;
-  perkSubStyle: number;
-}
-
-interface BannedChampion {
-  championId: number;
-  teamId: number;
-  pickTurn: number;
-}
-
-interface BannedChampion {
-  championId: number;
-  teamId: number;
-  pickTurn: number;
-}
-
-interface Participant {
-  puuid: string;
-  summonerId?: string;
-  summonerName?: string | null;
-  riotId?: string | null;
-  riotIdGameName?: string | null;
-  riotIdTagline?: string | null;
-  championId: number;
-  championName?: string | null;
-  spell1Id: number;
-  spell2Id: number;
-  teamId: number;
-  rank?: string | null;
-  tier?: string | null;
-  division?: string | null;
-  leaguePoints?: number;
-  inferredRole?: string;
-  perks: Perks;
-  roleKey?: string;
-}
-
-interface GameData {
-  id: string;
-  startedAt: string;
-  matchData?: {
-    participants?: Participant[];
-    bannedChampions?: BannedChampion[];
-  };
-}
-
-interface Bootcamper {
-  id: string;
-  name?: string | null;
-  summonerName: string;
-  riotId?: string | null;
-  puuid?: string;
-  accountId?: string | null;
-  region?: string;
-  games?: GameData[];
-}
+import { RANK_TIER_COLORS, rankEmblemPath, roleImagePath } from "@/lib/game-display";
+import type {
+  BannedChampion,
+  GameParticipant as Participant,
+  LiveGameBootcamper as Bootcamper,
+  TrackedGame as GameData,
+} from "@/lib/app-types";
 
 interface LiveGamesSectionProps {
   inGameBootcampers: Bootcamper[];
@@ -95,10 +43,7 @@ const prettifyChampionName = (name?: string | null) => {
 };
 
 const getRankIconUrl = (tier: string | null | undefined) => {
-  // If no tier is provided, fall back to the unranked emblem
-  if (!tier) return '/rank-images/unranked.png';
-  const tierLower = tier.toLowerCase();
-  return `/rank-images/${tierLower}.png`;
+  return rankEmblemPath(tier);
 };
 
 const getSummonerSpellIconUrl = (spellId?: number | null) => {
@@ -130,6 +75,31 @@ const getKeystoneIconUrl = (perkIds?: number[] | null) => {
 const getPerkStyleIconUrl = (styleId?: number | null) => {
   if (!styleId) return '';
   return `https://opgg-static.akamaized.net/meta/images/lol/latest/perkStyle/${styleId}.png`;
+};
+
+const matchesParticipant = (participant: Participant, bootcamper: Bootcamper) => (
+  (participant.puuid && bootcamper.puuid && participant.puuid === bootcamper.puuid) ||
+  (participant.summonerName && bootcamper.summonerName &&
+    participant.summonerName.toLowerCase() === bootcamper.summonerName.toLowerCase()) ||
+  (participant.riotId && bootcamper.riotId &&
+    participant.riotId.toLowerCase() === bootcamper.riotId.toLowerCase()) ||
+  (participant.riotId && bootcamper.riotId &&
+    participant.riotId.split('#')[0].toLowerCase() === bootcamper.riotId.split('#')[0].toLowerCase()) ||
+  (participant.riotIdGameName && bootcamper.summonerName &&
+    participant.riotIdGameName.toLowerCase() === bootcamper.summonerName.toLowerCase())
+);
+
+const participantDisplayName = (participant: Participant, bootcamper?: Bootcamper) => {
+  if (bootcamper) {
+    if (bootcamper.riotId) return bootcamper.name ? `${bootcamper.riotId} (${bootcamper.name})` : bootcamper.riotId;
+    return bootcamper.name ? `${bootcamper.summonerName} (${bootcamper.name})` : bootcamper.summonerName;
+  }
+  return participant.riotId ||
+    participant.summonerName ||
+    (participant.riotIdGameName && participant.riotIdTagline
+      ? `${participant.riotIdGameName}#${participant.riotIdTagline}`
+      : participant.riotIdGameName) ||
+    'Unknown';
 };
 
 const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({ 
@@ -402,32 +372,6 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
       addBootcamperToMap(b as Bootcamper);
     }
 
-    // Shared matcher used in multiple render paths (focus-only lobby + per-row rendering)
-    const matchesParticipant = (p: Participant, b: Bootcamper) => {
-      return (
-        (p.puuid && b.puuid && p.puuid === b.puuid) ||
-        (p.summonerName && b.summonerName && p.summonerName.toLowerCase() === b.summonerName.toLowerCase()) ||
-        (p.riotId && b.riotId && p.riotId.toLowerCase() === b.riotId.toLowerCase()) ||
-        // match riotId prefixes like 'BROHAN#Haki' -> 'BROHAN'
-        (p.riotId && b.riotId && p.riotId.split('#')[0].toLowerCase() === b.riotId.split('#')[0].toLowerCase()) ||
-        (p.riotIdGameName && b.summonerName && p.riotIdGameName.toLowerCase() === b.summonerName.toLowerCase())
-      );
-    };
-
-    // Tier color map (copied from leaderboard for consistent LP display)
-    const tierColors: Record<string, string> = {
-      CHALLENGER: 'text-cyan-400 font-bold',
-      GRANDMASTER: 'text-red-500 font-bold',
-      MASTER: 'text-purple-500 font-bold',
-      DIAMOND: 'text-blue-400',
-      EMERALD: 'text-emerald-500',
-      PLATINUM: 'text-teal-400',
-      GOLD: 'text-yellow-500',
-      SILVER: 'text-gray-400',
-      BRONZE: 'text-amber-700',
-      IRON: 'text-stone-500',
-    };
-
   // If a focusBootcamperId is provided, resolve their game once and render the details
   let focusedBootcamper: Bootcamper | null = null;
   let focusedGame: GameData | null = null;
@@ -483,14 +427,6 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                   const fetched = currentChampions[focusedBootcamper!.id];
                   const champId = fetched?.championId ?? focusedSelf?.championId ?? null;
                   const role = focusedSelf?.inferredRole || 'TOP';
-                  const roleToImageFile: Record<string, string> = {
-                    'TOP': 'top.png',
-                    'JUNGLE': 'jungle.png',
-                    'MIDDLE': 'middle.png',
-                    'BOTTOM': 'bottom.png',
-                    'UTILITY': 'support.png',
-                  };
-
                   if (champId) {
                     return (
                       (() => {
@@ -511,9 +447,9 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                     );
                   }
 
-                  const roleImg = roleToImageFile[role] || 'unknown.png';
+                  const roleImg = roleImagePath(role);
                   return (
-                    <Image src={`/positions/${roleImg}`} alt={role} width={32} height={32} className="w-8 h-8" />
+                    <Image src={roleImg} alt={role} width={32} height={32} className="w-8 h-8" />
                   );
                 })()}
               </div>
@@ -612,25 +548,15 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
 
                   <div className="space-y-2">
                           {teamPlayers.map((p: Participant) => {
-                            const isBootcamper = inGameBootcampers.some(bc => matchesParticipant(p, bc));
                             const matchingBootcamper = inGameBootcampers.find(bc => matchesParticipant(p, bc));
-                            const displayName = matchingBootcamper
-                              ? (matchingBootcamper.riotId ? (matchingBootcamper.name ? `${matchingBootcamper.riotId} (${matchingBootcamper.name})` : matchingBootcamper.riotId) : (matchingBootcamper.name ? `${matchingBootcamper.summonerName} (${matchingBootcamper.name})` : matchingBootcamper.summonerName))
-                              : (p.riotId || p.summonerName || (p.riotIdGameName && p.riotIdTagline ? `${p.riotIdGameName}#${p.riotIdTagline}` : p.riotIdGameName) || 'Unknown');
-
-                            const roleToImageFile: Record<string, string> = {
-                              'TOP': 'top.png',
-                              'JUNGLE': 'jungle.png',
-                              'MIDDLE': 'middle.png',
-                              'BOTTOM': 'bottom.png',
-                              'UTILITY': 'support.png',
-                            };
-                            const roleImage = roleToImageFile[p.inferredRole || 'TOP'] || 'unknown.png';
+                    const isBootcamper = Boolean(matchingBootcamper);
+                    const displayName = participantDisplayName(p, matchingBootcamper);
+                            const roleImage = roleImagePath(p.inferredRole || 'TOP');
 
                             return (
                               <div key={p.puuid || p.summonerId || Math.random()} className={`flex items-center gap-3 p-2 rounded-md hover:bg-gray-900/40 transition ${isBootcamper ? 'ring-2 ring-amber-600/30 bg-amber-600/6' : ''}`}>
                                 <div className="flex items-center gap-2">
-                                  <Image src={`/positions/${roleImage}`} alt={p.inferredRole || 'Unknown'} width={24} height={24} className="w-6 h-6" />
+                                  <Image src={roleImage} alt={p.inferredRole || 'Unknown'} width={24} height={24} className="w-6 h-6" />
                                   <div className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center bg-black border border-gray-700 relative">
                                     {p.championId ? (
                                       (() => {
@@ -678,7 +604,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                         const isMajor = up === 'MASTER' || up === 'GRANDMASTER' || up === 'CHALLENGER';
                                         return (
                                           <>
-                                            <span className={`text-xs font-semibold ${tierColors[up || ''] || 'text-gray-400'}`}>
+                                            <span className={`text-xs font-semibold ${RANK_TIER_COLORS[up || ''] || 'text-gray-400'}`}>
                                               {tierDisplay}{!isMajor && p.division ? ` ${p.division}` : ''}
                                             </span>
                                             <span className="text-[11px] text-gray-400">{p.leaguePoints ?? 0} LP</span>
@@ -825,15 +751,6 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                       // Define role order for sorting (using API position names)
                       const roleOrder = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'];
                       
-                      // Map API positions to image filenames
-                      const roleToImageFile: Record<string, string> = {
-                        'TOP': 'top.png',
-                        'JUNGLE': 'jungle.png',
-                        'MIDDLE': 'middle.png',
-                        'BOTTOM': 'bottom.png',
-                        'UTILITY': 'support.png',
-                      };
-                      
                       const teamPlayers = lobby
                         .filter((p: Participant) => p.teamId === teamId)
                         .sort((a: Participant, b: Participant) => {
@@ -871,27 +788,10 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                           </div>
                           <div className="space-y-1">
                             {teamPlayers.map((p: Participant) => {
-                              // Check if this participant is ANY bootcamper (not just the current one)
-                              const isBootcamper = inGameBootcampers.some(bc => matchesParticipant(p, bc));
-
-                              // Find the matching bootcamper to get their display name
                               const matchingBootcamper = inGameBootcampers.find(bc => matchesParticipant(p, bc));
-                              // Format: Riot ID (Display Name) or just Riot ID/Summoner Name
-                              let displayName: string;
-                              if (matchingBootcamper) {
-                                // This is a bootcamper - show Riot ID (Display Name)
-                                displayName = matchingBootcamper.riotId 
-                                  ? (matchingBootcamper.name ? `${matchingBootcamper.riotId} (${matchingBootcamper.name})` : matchingBootcamper.riotId)
-                                  : (matchingBootcamper.name ? `${matchingBootcamper.summonerName} (${matchingBootcamper.name})` : matchingBootcamper.summonerName);
-                              } else {
-                                // Regular player - just show their name
-                                displayName = p.riotId || 
-                                             p.summonerName || 
-                                             (p.riotIdGameName && p.riotIdTagline ? `${p.riotIdGameName}#${p.riotIdTagline}` : p.riotIdGameName) || 
-                                             'Unknown';
-                              }
-                              
-                              const roleImage = roleToImageFile[p.inferredRole || 'TOP'] || 'unknown.png';
+                              const isBootcamper = Boolean(matchingBootcamper);
+                              const displayName = participantDisplayName(p, matchingBootcamper);
+                              const roleImage = roleImagePath(p.inferredRole || 'TOP');
                               
                               return (
                                 <div 
@@ -899,7 +799,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   className={`flex items-center gap-2 p-2 rounded ${isBootcamper ? 'bg-blue-900/30 border border-blue-700' : 'hover:bg-gray-900'}`}
                                 >
                                   <Image
-                                    src={`/positions/${roleImage}`}
+                                    src={roleImage}
                                     alt={p.inferredRole || 'Unknown'}
                                     width={20}
                                     height={20}
@@ -963,7 +863,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                             const isMajor = up === 'MASTER' || up === 'GRANDMASTER' || up === 'CHALLENGER';
                                             return (
                                               <>
-                                                <span className={`text-xs font-semibold ${tierColors[up || ''] || 'text-gray-400'}`}>
+                                                <span className={`text-xs font-semibold ${RANK_TIER_COLORS[up || ''] || 'text-gray-400'}`}>
                                                   {tierDisplay}{!isMajor && p.division ? ` ${p.division}` : ''}
                                                 </span>
                                                 <span className="text-[11px] text-gray-400">{p.leaguePoints ?? 0} LP</span>

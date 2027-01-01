@@ -14,111 +14,19 @@ import { regionLabel } from '@/lib/regions';
 import { Hint } from '@/components/ui/tooltip';
 import { Modal } from '@/components/ui/modal';
 import LiveGamesSection from '../LiveGamesSection';
-
-interface RankData {
-  tier: string;
-  rank: string;
-  leaguePoints: number;
-  ladderPosition: number | null;
-  wins: number;
-  losses: number;
-  winRate: number;
-}
-
-interface LeaderboardEntry {
-  id: string; // account id: one row per account
-  bootcamperId: string;
-  summonerName: string;
-  name?: string | null;
-  riotId?: string | null;
-  region: string;
-  role?: string | null;
-  gamesPlayed: number;
-  status: string;
-  twitchLogin?: string | null;
-  twitchProfileImage?: string | null;
-  soloQueue: RankData | null;
-  flexQueue: RankData | null;
-  peakRank: RankData | null;
-  currentRankSort?: number;
-  peakRankSort?: number;
-}
-
-interface Perks{
-  perkIds: number[];
-  perkStyle: number;
-  perkSubStyle: number;
-}
-
-interface GameData {
-  id: string;
-  riotGameId: string;
-  startedAt: string;
-  endedAt: string | null;
-  status: string;
-  matchData?: {
-    participants?: Array<{
-      puuid: string;
-      summonerId?: string;
-      summonerName?: string | null;
-      riotId?: string | null;
-      riotIdGameName?: string | null;
-      riotIdTagline?: string | null;
-      championId: number;
-      championName?: string | null;
-      spell1Id: number;
-      spell2Id: number;
-      teamId: number;
-      rank?: string | null;
-      tier?: string | null;
-      division?: string | null;
-      leaguePoints?: number;
-      inferredRole?: string;
-      perks: Perks;
-    }>;
-  };
-}
-
-interface BootcamperWithGames {
-  id: string;
-  name?: string | null;
-  summonerName: string;
-  region: string;
-  riotId: string | null;
-  puuid?: string;
-  games?: GameData[];
-}
-
-type BootcamperListItem = BootcamperWithGames & {
-  accounts: Array<Omit<BootcamperWithGames, 'name'> & { puuid: string }>;
-};
+import { formatTier, RANK_TIER_COLORS, rankEmblemPath } from '@/lib/game-display';
+import { sortAndScoreLeaderboard } from '@/lib/leaderboard-utils';
+import type {
+  BootcamperListItem,
+  BootcamperWithGames,
+  LeaderboardEntry,
+} from '@/lib/app-types';
 
 /** The bootcamper as seen through one account's current game. */
 const viewThroughAccount = (
   bootcamper: BootcamperListItem,
   account: BootcamperListItem['accounts'][number],
 ): BootcamperWithGames => ({ ...account, id: bootcamper.id, name: bootcamper.name });
-
-const tierColors: Record<string, string> = {
-  CHALLENGER: 'text-cyan-400 font-bold',
-  GRANDMASTER: 'text-red-500 font-bold',
-  MASTER: 'text-purple-500 font-bold',
-  DIAMOND: 'text-blue-400',
-  EMERALD: 'text-emerald-500',
-  PLATINUM: 'text-teal-400',
-  GOLD: 'text-yellow-500',
-  SILVER: 'text-gray-400',
-  BRONZE: 'text-amber-700',
-  IRON: 'text-stone-500',
-};
-
-/** "Challenger #12", "Master", or "Diamond II". */
-const formatTier = ({ tier, rank, ladderPosition }: RankData) => {
-  const name = tier.charAt(0) + tier.slice(1).toLowerCase();
-  if (tier === 'CHALLENGER') return ladderPosition ? `${name} #${ladderPosition}` : name;
-  if (tier === 'MASTER' || tier === 'GRANDMASTER') return name;
-  return `${name} ${rank}`;
-};
 
 export default function LeaderboardPage() {
   const { data: session } = useSession();
@@ -153,90 +61,7 @@ export default function LeaderboardPage() {
         const response = await fetch(`/api/bootcampers/ranks?listType=${listType}`);
         const data = await response.json();
         
-        // Sort by rank
-        const rankOrder: Record<string, number> = {
-          'CHALLENGER': 8,
-          'GRANDMASTER': 7,
-          'MASTER': 6,
-          'DIAMOND': 5,
-          'EMERALD': 4,
-          'PLATINUM': 3,
-          'GOLD': 2,
-          'SILVER': 1,
-          'BRONZE': 0,
-          'IRON': -1,
-        };
-
-        // Division order (I is best, IV is worst)
-        const divisionOrder: Record<string, number> = {
-          'I': 4,
-          'II': 3,
-          'III': 2,
-          'IV': 1,
-        };
-
-        data.sort((a: LeaderboardEntry, b: LeaderboardEntry) => {
-          const aRank = a.soloQueue || a.flexQueue;
-          const bRank = b.soloQueue || b.flexQueue;
-          
-          if (!aRank && !bRank) return 0;
-          if (!aRank) return 1;
-          if (!bRank) return -1;
-          
-          const aTier = rankOrder[aRank.tier] || 0;
-          const bTier = rankOrder[bRank.tier] || 0;
-          
-          // First compare tiers
-          if (aTier !== bTier) return bTier - aTier;
-          
-          // For Master+ (no divisions), just compare LP
-          if (aTier >= 6) { // Master, GM, Challenger
-            return bRank.leaguePoints - aRank.leaguePoints;
-          }
-          
-          // For Diamond and below, compare divisions first
-          const aDivision = divisionOrder[aRank.rank] || 0;
-          const bDivision = divisionOrder[bRank.rank] || 0;
-          
-          if (aDivision !== bDivision) return bDivision - aDivision;
-          
-          // Same tier and division, compare LP
-          return bRank.leaguePoints - aRank.leaguePoints;
-        });
-
-        // Compute numeric score and readable string for current and peak ranks
-        const computeRankScore = (r?: RankData | null) => {
-          if (!r || !r.tier) return { score: 0, display: '' };
-          const tierIdx = rankOrder[r.tier] ?? 0;
-          const divisionIdx = r.rank ? (divisionOrder[r.rank] || 0) : 0;
-          const score = tierIdx * 1_000_000 + divisionIdx * 10_000 + (r.leaguePoints || 0);
-          const tierDisplay = r.tier.charAt(0) + r.tier.slice(1).toLowerCase();
-          const division = r.rank ? ` ${r.rank}` : '';
-          const display = `${tierDisplay}${division} ${r.leaguePoints} LP`.trim();
-          return { score, display };
-        };
-
-        const enriched = (data as LeaderboardEntry[]).map((entry) => {
-          const current = entry.soloQueue || entry.flexQueue || null;
-          const peak = entry.peakRank || null;
-          const currentInfo = computeRankScore(current);
-          const peakInfo = computeRankScore(peak);
-
-          return {
-            ...entry,
-            currentRankSort: currentInfo.score,
-            currentRankString: currentInfo.display,
-            peakRankSort: peakInfo.score,
-            peakRankString: peakInfo.display,
-          } as LeaderboardEntry & {
-            currentRankSort: number;
-            currentRankString: string;
-            peakRankSort: number;
-            peakRankString: string;
-          };
-        });
-
-        setBootcampers(enriched);
+        setBootcampers(sortAndScoreLeaderboard(data as LeaderboardEntry[]));
       } catch (error) {
         console.error('Error fetching leaderboard:', error);
       } finally {
@@ -473,18 +298,13 @@ export default function LeaderboardPage() {
     const rank = props.soloQueue || props.flexQueue;
     if (!rank) return <span className="text-gray-400">Unranked</span>;
     
-    const tierColor = tierColors[rank.tier] || 'text-gray-400';
+    const tierColor = RANK_TIER_COLORS[rank.tier] || 'text-gray-400';
     const queueType = props.soloQueue ? 'Solo/Duo' : 'Flex';
-    
-    const getRankEmblemUrl = (tier: string) => {
-      const tierLower = tier.toLowerCase();
-      return `/rank-images/${tierLower}.png`;
-    };
     
     return (
       <div className="flex items-center gap-3 justify-center">
         <Image 
-          src={getRankEmblemUrl(rank.tier)} 
+          src={rankEmblemPath(rank.tier)}
           alt={`${rank.tier} emblem`}
           width={48}
           height={48}
@@ -510,17 +330,12 @@ export default function LeaderboardPage() {
     const rank = props.peakRank;
     if (!rank) return <span className="text-gray-400">—</span>;
     
-    const tierColor = tierColors[rank.tier] || 'text-gray-400';
-    
-    const getRankEmblemUrl = (tier: string) => {
-      const tierLower = tier.toLowerCase();
-      return `/rank-images/${tierLower}.png`;
-    };
+    const tierColor = RANK_TIER_COLORS[rank.tier] || 'text-gray-400';
     
     return (
       <div className="flex items-center gap-2 justify-center">
         <Image 
-          src={getRankEmblemUrl(rank.tier)} 
+          src={rankEmblemPath(rank.tier)}
           alt={`${rank.tier} emblem`}
           width={32}
           height={32}

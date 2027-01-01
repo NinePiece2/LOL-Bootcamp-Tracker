@@ -15,37 +15,9 @@ import { GameProfileLinks } from '@/components/game-profile-links';
 import { format } from 'date-fns';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import { useToast } from '@/components/ui/toast';
-import type { PlayerAccount } from '@/lib/players';
 import { regionLabel } from '@/lib/regions';
 import { Hint } from '@/components/ui/tooltip';
-
-interface Game {
-  id: string;
-  status: string;
-}
-
-interface TwitchStream {
-  id: string;
-  live: boolean;
-}
-
-interface Bootcamper {
-  id: string;
-  name?: string | null;
-  summonerName: string;
-  riotId?: string | null;
-  accounts: PlayerAccount[];
-  twitchLogin: string | null;
-  role: string | null;
-  status: string;
-  startDate: string;
-  plannedEndDate: string | null;
-  actualEndDate: string | null;
-  games: Game[];
-  twitchStreams: TwitchStream[];
-  userAssociationId?: string | null;
-  userId?: string | null;
-}
+import type { RosterBootcamper as Bootcamper } from '@/lib/app-types';
 
 const ROLE_COLORS: Record<string, string> = {
   pro: 'bg-yellow-500',

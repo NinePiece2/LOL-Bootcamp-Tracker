@@ -3,7 +3,7 @@ import { trackingStore } from '@/lib/db';
 import { getRiotClient } from '@/lib/riot-api';
 import { RiotRegion } from '@/lib/types';
 import { accountRouting } from '@/lib/regions';
-import { auth } from '@/lib/auth';
+import { authorizeAdmin } from '@/lib/accounts';
 
 /**
  * API endpoint to manually trigger summoner name updates for all bootcampers
@@ -11,13 +11,8 @@ import { auth } from '@/lib/auth';
  */
 export async function POST() {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (!session.user.isAdmin) {
-      return NextResponse.json({ error: 'Forbidden - admin only' }, { status: 403 });
-    }
+    const authorized = await authorizeAdmin();
+    if (authorized.error) return authorized.error;
 
     const riotClient = getRiotClient();
     
