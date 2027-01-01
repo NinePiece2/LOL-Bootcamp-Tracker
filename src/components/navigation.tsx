@@ -11,11 +11,12 @@ import { UserMenu } from './user-menu';
 import { LoginDialog } from './login-dialog';
 import { RegisterDialog } from './register-dialog';
 import { Button } from './ui/button';
+import { Hint } from './ui/tooltip';
 
 const links = [
-  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/roster', label: 'Roster', icon: Users, requiresAuth: true },
-  { href: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+  { href: '/', label: 'Dashboard', icon: LayoutDashboard, hint: 'Live streams and games' },
+  { href: '/roster', label: 'Roster', icon: Users, requiresAuth: true, hint: 'Manage bootcampers and their accounts' },
+  { href: '/leaderboard', label: 'Leaderboard', icon: Trophy, hint: 'Ranks and win rates for every account' },
 ];
 
 export function PrimaryNavigationLinks({
@@ -33,28 +34,29 @@ export function PrimaryNavigationLinks({
     const active = pathname === link.href;
     const Icon = link.icon;
     return (
-      <Link
-        key={link.href}
-        href={link.href}
-        aria-current={active ? 'page' : undefined}
-        className={cn(
-          'relative flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 sm:px-3',
-          location === 'mobile' && 'flex-1',
-          active ? 'bg-gray-800/60 text-white' : 'text-gray-400 hover:bg-gray-800/40 hover:text-white',
-        )}
-      >
-        <Icon aria-hidden="true" className="hidden size-4 shrink-0 min-[400px]:block" />
-        <span>{link.label}</span>
-        {active && (
-          <motion.span
-            aria-hidden="true"
-            layoutId={reduceMotion ? undefined : `navigation-indicator-${location}`}
-            initial={false}
-            transition={{ duration: reduceMotion ? 0 : 0.2 }}
-            className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-emerald-400"
-          />
-        )}
-      </Link>
+      <Hint key={link.href} label={link.hint} side="bottom">
+        <Link
+          href={link.href}
+          aria-current={active ? 'page' : undefined}
+          className={cn(
+            'relative flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 sm:px-3',
+            location === 'mobile' && 'flex-1',
+            active ? 'bg-gray-800/60 text-white' : 'text-gray-400 hover:bg-gray-800/40 hover:text-white',
+          )}
+        >
+          <Icon aria-hidden="true" className="hidden size-4 shrink-0 min-[400px]:block" />
+          <span>{link.label}</span>
+          {active && (
+            <motion.span
+              aria-hidden="true"
+              layoutId={reduceMotion ? undefined : `navigation-indicator-${location}`}
+              initial={false}
+              transition={{ duration: reduceMotion ? 0 : 0.2 }}
+              className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-emerald-400"
+            />
+          )}
+        </Link>
+      </Hint>
     );
   });
 }

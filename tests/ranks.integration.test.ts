@@ -5,8 +5,9 @@ import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { createRankStore } from '../src/lib/drizzle/ranks';
-import { createBootcamperStore, isMissingAssociationTable, serializeBootcamperImage } from '../src/lib/drizzle/bootcamper';
+import { createBootcamperStore, serializeBootcamperImage } from '../src/lib/drizzle/bootcamper';
 import { createRosterStore } from '../src/lib/drizzle/roster';
+import { applyMigrations } from './apply-migrations';
 
 test('roster queries omit profile images', async () => {
   const pool = new Pool();
@@ -21,10 +22,8 @@ test('roster queries omit profile images', async () => {
     const roster = createRosterStore(drizzle(pool));
     await roster.findDefaults({ status: null, role: null, region: null });
     await roster.findForUser('user');
-    await roster.findLegacyForUser('user');
-    assert.equal(queries.length, 3);
+    assert.equal(queries.length, 2);
     for (const query of queries) {
-      assert.match(query, /"summoner_name"/);
       assert.doesNotMatch(query, /"twitch_profile_image"/);
     }
   } finally {
@@ -43,52 +42,32 @@ test('rank queries isolate user lists and count completed games', async () => {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     created = true;
     pool = new Pool({ connectionString, options: `-c search_path=${schema}` });
+    await applyMigrations(pool, schema);
     await pool.query(`
-      CREATE TABLE bootcampers (
-        id text PRIMARY KEY, riot_id text, summoner_name text NOT NULL, name text,
-        summoner_id text, puuid text NOT NULL, region text NOT NULL, twitch_login text,
-        twitch_user_id text, twitch_profile_image bytea, role text,
-        start_date date NOT NULL, planned_end_date date NOT NULL, actual_end_date date,
-        status text NOT NULL DEFAULT 'idle', is_default boolean NOT NULL DEFAULT false,
-        last_game_id text, linked_to_default_id text, user_id text,
-        created_at timestamp(3) NOT NULL DEFAULT now(), updated_at timestamp(3) NOT NULL,
-        peak_solo_tier text, peak_solo_rank text, peak_solo_lp integer,
-        peak_flex_tier text, peak_flex_rank text, peak_flex_lp integer,
-        peak_updated_at timestamp(3), current_solo_tier text, current_solo_rank text,
-        current_solo_lp integer, current_solo_wins integer, current_solo_losses integer,
-        current_flex_tier text, current_flex_rank text, current_flex_lp integer,
-        current_flex_wins integer, current_flex_losses integer, rank_updated_at timestamp(3)
-      );
-      CREATE TABLE user_bootcampers (
-        id text PRIMARY KEY, user_id text NOT NULL, bootcamper_id text NOT NULL,
-        name_override text, start_date timestamp(3) NOT NULL,
-        planned_end_date timestamp(3), created_at timestamp(3) NOT NULL DEFAULT now(),
-        UNIQUE (user_id, bootcamper_id)
-      );
-      CREATE TABLE games (
-        id text PRIMARY KEY, riot_game_id text NOT NULL, bootcamper_id text NOT NULL,
-        status text NOT NULL, started_at timestamp(3) NOT NULL, ended_at timestamp(3), match_data jsonb
-      );
-      CREATE TABLE twitch_streams (
-        id text PRIMARY KEY, bootcamper_id text NOT NULL, twitch_user_id text NOT NULL,
-        stream_url text NOT NULL, live boolean NOT NULL, title text, started_at timestamp(3),
-        ended_at timestamp(3), last_checked timestamp(3) NOT NULL DEFAULT now()
-      );
-      INSERT INTO bootcampers (id, summoner_name, puuid, region, start_date, planned_end_date, actual_end_date, status, is_default, updated_at)
-      VALUES ('active', 'Active', 'a', 'kr', '2026-03-01', '2026-03-31', NULL, 'idle', true, now()),
-             ('extended', 'Extended', 'b', 'kr', '2026-03-01', '2026-03-05', '2026-03-20', 'idle', true, now()),
-             ('expired', 'Expired', 'c', 'kr', '2026-01-01', '2026-02-01', NULL, 'idle', true, now()),
-             ('future', 'Future', 'd', 'kr', '2026-04-01', '2026-05-01', NULL, 'idle', true, now()),
-             ('private', 'Private', 'e', 'kr', '2026-03-01', '2026-03-31', NULL, 'idle', false, now());
+      INSERT INTO users (id, email, username)
+      VALUES ('user-a', 'a@example.test', 'a'), ('user-b', 'b@example.test', 'b');
+      INSERT INTO bootcampers (id, start_date, planned_end_date, actual_end_date, is_default, user_id)
+      VALUES ('active', '2026-03-01', '2026-03-31', NULL, true, NULL),
+             ('extended', '2026-03-01', '2026-03-05', '2026-03-20', true, NULL),
+             ('open', '2026-03-01', NULL, NULL, true, NULL),
+             ('left', '2026-03-01', NULL, '2026-03-10', true, NULL),
+             ('expired', '2026-01-01', '2026-02-01', NULL, true, NULL),
+             ('future', '2026-04-01', '2026-05-01', NULL, true, NULL),
+             ('private', '2026-03-01', '2026-03-31', NULL, false, 'user-b');
+      INSERT INTO riot_accounts (id, bootcamper_id, puuid, summoner_name, region, is_primary)
+      SELECT id, id, CASE id WHEN 'active' THEN 'a' WHEN 'private' THEN 'e' ELSE id END, id, 'kr', true
+      FROM bootcampers;
+      INSERT INTO riot_accounts (id, bootcamper_id, puuid, summoner_name, region)
+      VALUES ('active-euw', 'active', 'a2', 'Euw', 'euw1');
       INSERT INTO user_bootcampers (id, user_id, bootcamper_id, name_override, start_date)
       VALUES ('assoc-a', 'user-a', 'active', 'Alias', '2026-03-01'),
              ('assoc-b', 'user-b', 'private', NULL, '2026-03-01');
-      INSERT INTO games (id, riot_game_id, bootcamper_id, status, started_at)
-      VALUES ('g1', 'r1', 'active', 'completed', '2026-03-01'),
-             ('g2', 'r2', 'active', 'completed', '2026-03-02'),
-             ('g3', 'r3', 'active', 'in_progress', '2026-03-03'),
-             ('g4', 'r4', 'private', 'completed', '2026-03-04'),
-             ('g5', 'r5', 'active', 'live', '2026-03-05');
+      INSERT INTO games (id, riot_game_id, bootcamper_id, account_id, status, started_at)
+      VALUES ('g1', 'r1', 'active', 'active', 'completed', '2026-03-01'),
+             ('g2', 'r2', 'active', 'active', 'completed', '2026-03-02'),
+             ('g3', 'r3', 'active', 'active', 'in_progress', '2026-03-03'),
+             ('g4', 'r4', 'private', 'private', 'completed', '2026-03-04'),
+             ('g5', 'r5', 'active', 'active', 'live', '2026-03-05');
       INSERT INTO twitch_streams (id, bootcamper_id, twitch_user_id, stream_url, live, started_at)
       VALUES ('t1', 'active', 'twitch-a', 'url', true, '2026-03-01'),
              ('t2', 'private', 'twitch-b', 'url', false, '2026-03-02'),
@@ -96,32 +75,31 @@ test('rank queries isolate user lists and count completed games', async () => {
     `);
     const store = createRankStore(drizzle(pool));
     const defaults = await store.findDefaults(new Date('2026-03-15T12:00:00Z'));
-    assert.deepEqual(defaults.map((player) => player.id).sort(), ['active', 'extended']);
-    assert.equal(defaults.find((player) => player.id === 'active')?._count.games, 2);
+    assert.deepEqual(defaults.map((row) => row.id).sort(), ['active', 'active-euw', 'extended', 'open']);
+    assert.equal(defaults.find((row) => row.id === 'active')?.gamesPlayed, 2);
+    assert.equal(defaults.find((row) => row.id === 'active-euw')?.gamesPlayed, 0);
     const personal = await store.findForUser('user-a');
-    assert.equal(personal.length, 1);
-    assert.equal(personal[0].nameOverride, 'Alias');
-    assert.equal(personal[0].bootcamper.id, 'active');
-    assert.equal(personal[0].bootcamper._count.games, 2);
-    assert.equal((await store.findForUser('user-b'))[0].bootcamper.id, 'private');
+    assert.deepEqual(personal.map((row) => [row.id, row.bootcamperId, row.name, row.gamesPlayed]).sort(), [
+      ['active', 'active', 'Alias', 2], ['active-euw', 'active', 'Alias', 0],
+    ]);
+    assert.equal((await store.findForUser('user-b'))[0].id, 'private');
     assert.equal((await store.findForUser('nobody')).length, 0);
-    assert.deepEqual(await store.findCompletedCount('private'), { _count: { games: 1 } });
-    assert.equal(await store.findCompletedCount('missing'), null);
-    assert.equal(await store.isLive('active'), true);
-    assert.equal(await store.isLive('private'), false);
+    assert.deepEqual(await store.findLiveStreamerIds(), new Set(['active']));
 
     const players = createBootcamperStore(drizzle(pool));
-    assert.equal((await players.findDefaultByPuuid('a'))?.id, 'active');
-    assert.equal(await players.findDefaultByPuuid('e'), null);
+    assert.equal((await players.findDefaultByPuuids(['a2']))?.id, 'active');
+    assert.equal(await players.findDefaultByPuuids(['a'], 'active'), null);
+    assert.equal(await players.findDefaultByPuuids(['e']), null);
     assert.equal((await players.findAssociationByUserAndPlayer('user-a', 'active'))?.id, 'assoc-a');
     assert.equal(await players.findAssociationByUserAndPlayer('user-b', 'active'), null);
     const createdPlayer = await players.create({
-      summonerName: 'New', puuid: 'new', region: 'kr',
-      startDate: new Date('2026-03-01'), plannedEndDate: new Date('2026-03-31'),
-      userId: 'user-a', twitchProfileImage: Buffer.from([1, 2]),
-    });
+      startDate: new Date('2026-03-01'), userId: 'user-a', twitchProfileImage: Buffer.from([1, 2]),
+    }, [
+      { summonerName: 'New', puuid: 'new', region: 'kr' },
+      { summonerName: 'New NA', puuid: 'new-na', region: 'na1' },
+    ]);
     assert.ok(createdPlayer.id);
-    assert.ok(createdPlayer.updatedAt);
+    assert.equal(createdPlayer.plannedEndDate, null);
     assert.equal(JSON.stringify(serializeBootcamperImage(createdPlayer).twitchProfileImage), '{"0":1,"1":2}');
     const association = await players.createAssociation({
       userId: 'user-a', bootcamperId: createdPlayer.id, startDate: new Date('2026-03-01'),
@@ -138,39 +116,31 @@ test('rank queries isolate user lists and count completed games', async () => {
     );
 
     const roster = createRosterStore(drizzle(pool));
-    const rosterDefaults = await roster.findDefaults({ status: 'idle', role: null, region: 'kr' });
-    const active = rosterDefaults.find((player) => player.id === 'active');
-    assert.ok(active);
+    const rosterDefaults = await roster.findDefaults({ status: 'idle', role: null, region: 'euw1' });
+    assert.deepEqual(rosterDefaults.map((player) => player.id), ['active']);
+    const [active] = rosterDefaults;
+    assert.deepEqual(active.accounts.map((account) => account.id), ['active', 'active-euw']);
     assert.deepEqual(active.games.map((game) => game.id), ['g5']);
     assert.deepEqual(active.twitchStreams.map((stream) => stream.id), ['t3']);
     assert.equal('twitchProfileImage' in active, false);
-    assert.equal(rosterDefaults.some((player) => player.id === 'private'), false);
-    assert.deepEqual(await roster.findDefaults({ status: null, role: null, region: 'na' }), []);
-    const rosterPersonal = await roster.findForUser('user-a');
-    const associated = rosterPersonal.find((player) => player.id === 'active');
+    assert.deepEqual(await roster.findDefaults({ status: null, role: null, region: 'na1' }), []);
+    const associated = (await roster.findForUser('user-a')).find((player) => player.id === 'active');
     assert.equal(associated?.name, 'Alias');
     assert.equal(associated?.userAssociationId, 'assoc-a');
     assert.equal(associated?.linkedToDefaultId, 'active');
-    assert.deepEqual(associated?.games.map((game) => game.id), ['g5']);
     assert.deepEqual(await roster.findForUser('nobody'), []);
-    assert.deepEqual((await roster.findLegacyForUser('user-a')).map((player) => player.id), [createdPlayer.id]);
 
-    await pool.query(`
-      UPDATE bootcampers SET status = 'in_game', last_game_id = 'r5' WHERE id = 'active';
-      INSERT INTO bootcampers (id, summoner_name, puuid, region, start_date, planned_end_date,
-                               is_default, linked_to_default_id, updated_at)
-      VALUES ('linked', 'Linked', 'linked', 'kr', '2026-03-01', '2026-03-31', true, 'active', now())
-    `);
-    const linked = (await roster.findDefaults({ status: null, role: null, region: null }))
-      .find((player) => player.id === 'linked');
-    assert.equal(linked?.status, 'in_game');
-    assert.equal(linked?.lastGameId, 'r5');
-    assert.deepEqual(linked?.games.map((game) => game.id), ['g5']);
-    assert.deepEqual(linked?.twitchStreams.map((stream) => stream.id), ['t3']);
+    // A second account in game takes over as the featured account
+    await pool.query("UPDATE riot_accounts SET status = 'in_game' WHERE id = 'active-euw'");
+    const [inGame] = await roster.findDefaults({ status: 'in_game', role: null, region: null });
+    assert.deepEqual([inGame.accountId, inGame.region, inGame.status], ['active-euw', 'euw1', 'in_game']);
+    assert.deepEqual(inGame.games, []);
 
-    await pool.query('DROP TABLE user_bootcampers');
-    await assert.rejects(roster.findForUser('user-a'), isMissingAssociationTable);
-    assert.equal(isMissingAssociationTable(new Error('user_bootcampers')), false);
+    // Removing a personal bootcamper from the only list deletes it; default ones stay
+    await players.deleteAssociation(association.id);
+    assert.equal(await players.find(createdPlayer.id), null);
+    await players.deleteAssociation('assoc-a');
+    assert.ok(await players.find('active'));
   } finally {
     if (pool) await pool.end();
     if (created) await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

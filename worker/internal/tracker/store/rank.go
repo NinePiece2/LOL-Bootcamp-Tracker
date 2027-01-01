@@ -2,14 +2,16 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/ranks"
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) SaveRanks(ctx context.Context, player *Player, entries []ranks.Entry) error {
+// SaveRanks stores the league entries on every row for this Riot account.
+// positions holds Challenger ladder positions by queue type: a nil value means
+// the player is not in Challenger, a missing key keeps the stored position.
+func (s *Store) SaveRanks(ctx context.Context, account *Account, entries []ranks.Entry, positions map[string]*int) error {
 	var solo, flex *ranks.Entry
 	for i := range entries {
 		switch entries[i].QueueType {
@@ -25,54 +27,70 @@ func (s *Store) SaveRanks(ctx context.Context, player *Player, entries []ranks.E
 	}
 	defer tx.Rollback(ctx)
 
-	var soloTier, soloRank, flexTier, flexRank *string
-	var soloLP, flexLP *int
-	err = tx.QueryRow(ctx, `
-		SELECT peak_solo_tier, peak_solo_rank, peak_solo_lp,
-		       peak_flex_tier, peak_flex_rank, peak_flex_lp
-		FROM bootcampers WHERE id = $1 FOR UPDATE`, player.ID).Scan(
-		&soloTier, &soloRank, &soloLP, &flexTier, &flexRank, &flexLP,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	type peaks struct {
+		id                                     string
+		soloTier, soloRank, flexTier, flexRank *string
+		soloLP, flexLP                         *int
 	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, peak_solo_tier, peak_solo_rank, peak_solo_lp,
+		       peak_flex_tier, peak_flex_rank, peak_flex_lp
+		FROM riot_accounts WHERE puuid = $1 AND region = $2 ORDER BY id FOR UPDATE`,
+		account.PUUID, account.Region)
 	if err != nil {
 		return fmt.Errorf("fetch peak ranks: %w", err)
 	}
-	peakSolo, err := choosePeak(solo, soloTier, soloRank, soloLP)
+	stored, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (peaks, error) {
+		var p peaks
+		err := row.Scan(&p.id, &p.soloTier, &p.soloRank, &p.soloLP, &p.flexTier, &p.flexRank, &p.flexLP)
+		return p, err
+	})
 	if err != nil {
-		return err
+		return fmt.Errorf("read peak ranks: %w", err)
 	}
-	peakFlex, err := choosePeak(flex, flexTier, flexRank, flexLP)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `
-		UPDATE bootcampers SET
-		  current_solo_tier = COALESCE($2, current_solo_tier),
-		  current_solo_rank = COALESCE($3, current_solo_rank),
-		  current_solo_lp = COALESCE($4, current_solo_lp),
-		  current_solo_wins = COALESCE($5, current_solo_wins),
-		  current_solo_losses = COALESCE($6, current_solo_losses),
-		  current_flex_tier = COALESCE($7, current_flex_tier),
-		  current_flex_rank = COALESCE($8, current_flex_rank),
-		  current_flex_lp = COALESCE($9, current_flex_lp),
-		  current_flex_wins = COALESCE($10, current_flex_wins),
-		  current_flex_losses = COALESCE($11, current_flex_losses),
-		  peak_solo_tier = COALESCE($12, peak_solo_tier),
-		  peak_solo_rank = COALESCE($13, peak_solo_rank),
-		  peak_solo_lp = COALESCE($14, peak_solo_lp),
-		  peak_flex_tier = COALESCE($15, peak_flex_tier),
-		  peak_flex_rank = COALESCE($16, peak_flex_rank),
-		  peak_flex_lp = COALESCE($17, peak_flex_lp),
-		  rank_updated_at = now(), peak_updated_at = now(), updated_at = now()
-		WHERE id = $1 OR (linked_to_default_id = $1 AND NOT is_default)`,
-		player.ID, entryTier(solo), entryRank(solo), entryLP(solo), entryWins(solo), entryLosses(solo),
-		entryTier(flex), entryRank(flex), entryLP(flex), entryWins(flex), entryLosses(flex),
-		entryTier(peakSolo), entryRank(peakSolo), entryLP(peakSolo),
-		entryTier(peakFlex), entryRank(peakFlex), entryLP(peakFlex))
-	if err != nil {
-		return fmt.Errorf("update ranks: %w", err)
+	soloPosition, soloKnown := positions["RANKED_SOLO_5x5"]
+	flexPosition, flexKnown := positions["RANKED_FLEX_SR"]
+	for _, previous := range stored {
+		peakSolo, err := choosePeak(solo, previous.soloTier, previous.soloRank, previous.soloLP)
+		if err != nil {
+			return err
+		}
+		peakFlex, err := choosePeak(flex, previous.flexTier, previous.flexRank, previous.flexLP)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE riot_accounts SET
+			  current_solo_tier = COALESCE($2, current_solo_tier),
+			  current_solo_rank = COALESCE($3, current_solo_rank),
+			  current_solo_lp = COALESCE($4, current_solo_lp),
+			  current_solo_wins = COALESCE($5, current_solo_wins),
+			  current_solo_losses = COALESCE($6, current_solo_losses),
+			  current_flex_tier = COALESCE($7, current_flex_tier),
+			  current_flex_rank = COALESCE($8, current_flex_rank),
+			  current_flex_lp = COALESCE($9, current_flex_lp),
+			  current_flex_wins = COALESCE($10, current_flex_wins),
+			  current_flex_losses = COALESCE($11, current_flex_losses),
+			  peak_solo_tier = COALESCE($12, peak_solo_tier),
+			  peak_solo_rank = COALESCE($13, peak_solo_rank),
+			  peak_solo_lp = COALESCE($14, peak_solo_lp),
+			  peak_flex_tier = COALESCE($15, peak_flex_tier),
+			  peak_flex_rank = COALESCE($16, peak_flex_rank),
+			  peak_flex_lp = COALESCE($17, peak_flex_lp),
+			  current_solo_ladder_position = CASE WHEN $18::boolean THEN $19::integer ELSE current_solo_ladder_position END,
+			  current_flex_ladder_position = CASE WHEN $20::boolean THEN $21::integer ELSE current_flex_ladder_position END,
+			  peak_solo_ladder_position = LEAST(peak_solo_ladder_position, $19::integer),
+			  peak_flex_ladder_position = LEAST(peak_flex_ladder_position, $21::integer),
+			  rank_updated_at = now(), peak_updated_at = now(), updated_at = now()
+			WHERE id = $1`,
+			previous.id, entryTier(solo), entryRank(solo), entryLP(solo), entryWins(solo), entryLosses(solo),
+			entryTier(flex), entryRank(flex), entryLP(flex), entryWins(flex), entryLosses(flex),
+			entryTier(peakSolo), entryRank(peakSolo), entryLP(peakSolo),
+			entryTier(peakFlex), entryRank(peakFlex), entryLP(peakFlex),
+			soloKnown, soloPosition, flexKnown, flexPosition)
+		if err != nil {
+			return fmt.Errorf("update ranks: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit ranks: %w", err)

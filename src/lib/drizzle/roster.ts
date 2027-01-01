@@ -1,6 +1,7 @@
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { bootcampers, games, twitchStreams, userBootcampers } from './schema';
+import { withAccounts } from '../players';
+import { bootcampers, games, riotAccounts, twitchStreams, userBootcampers } from './schema';
 
 function omitColumn<T extends object, K extends keyof T>(columns: T, key: K): Omit<T, K> {
   const selected = { ...columns };
@@ -10,64 +11,74 @@ function omitColumn<T extends object, K extends keyof T>(columns: T, key: K): Om
 
 const playerColumns = omitColumn(getTableColumns(bootcampers), 'twitchProfileImage');
 
+const accountColumns = {
+  id: riotAccounts.id,
+  bootcamperId: riotAccounts.bootcamperId,
+  puuid: riotAccounts.puuid,
+  region: riotAccounts.region,
+  riotId: riotAccounts.riotId,
+  summonerName: riotAccounts.summonerName,
+  isPrimary: riotAccounts.isPrimary,
+  status: riotAccounts.status,
+};
+
 export function createRosterStore(db: NodePgDatabase) {
-  async function withLiveActivity<T extends { id: string }>(players: T[]) {
+  async function withActivity<T extends { id: string }>(players: T[]) {
     if (players.length === 0) return [];
     const ids = players.map((player) => player.id);
-    const [liveGames, liveStreams] = await Promise.all([
-      db.selectDistinctOn([games.bootcamperId]).from(games)
+    const [accounts, liveGames, liveStreams] = await Promise.all([
+      db.select(accountColumns).from(riotAccounts)
+        .where(inArray(riotAccounts.bootcamperId, ids))
+        .orderBy(desc(riotAccounts.isPrimary), asc(riotAccounts.createdAt), asc(riotAccounts.id)),
+      db.selectDistinctOn([games.accountId]).from(games)
         .where(and(inArray(games.bootcamperId, ids), inArray(games.status, ['live', 'in_progress'])))
-        .orderBy(games.bootcamperId, desc(games.startedAt)),
+        .orderBy(games.accountId, desc(games.startedAt)),
       db.selectDistinctOn([twitchStreams.bootcamperId]).from(twitchStreams)
         .where(and(inArray(twitchStreams.bootcamperId, ids), eq(twitchStreams.live, true)))
         .orderBy(twitchStreams.bootcamperId, desc(twitchStreams.startedAt)),
     ]);
-    const gameByPlayer = new Map(liveGames.map((game) => [game.bootcamperId, game]));
+    const gameByAccount = new Map(liveGames.map((game) => [game.accountId, game]));
     const streamByPlayer = new Map(liveStreams.map((stream) => [stream.bootcamperId, stream]));
     return players.map((player) => {
-      const game = gameByPlayer.get(player.id);
+      const playerAccounts = accounts.filter((account) => account.bootcamperId === player.id).map((account) => {
+        const game = gameByAccount.get(account.id);
+        return { ...account, games: game ? [game] : [] };
+      });
+      const view = withAccounts(player, playerAccounts);
       const stream = streamByPlayer.get(player.id);
-      return { ...player, games: game ? [game] : [], twitchStreams: stream ? [stream] : [] };
+      return {
+        ...view,
+        games: view.accounts.find((account) => account.id === view.accountId)?.games ?? [],
+        twitchStreams: stream ? [stream] : [],
+      };
     });
   }
 
+  const hasAccount = (condition: ReturnType<typeof sql>) => sql`exists (
+    select 1 from "riot_accounts"
+    where "riot_accounts"."bootcamper_id" = "bootcampers"."id" and ${condition}
+  )`;
+
   return {
     async findDefaults(filters: { status: string | null; role: string | null; region: string | null }) {
+      const inGame = hasAccount(sql`"riot_accounts"."status" = 'in_game'`);
       const players = await db.select(playerColumns).from(bootcampers).where(and(
         eq(bootcampers.isDefault, true),
-        filters.status ? eq(sql<string>`${bootcampers.status}`, filters.status) : undefined,
+        filters.status === 'in_game' ? inGame : undefined,
+        filters.status && filters.status !== 'in_game'
+          ? and(sql`not ${inGame}`, filters.status === 'idle' ? undefined : sql`false`)
+          : undefined,
         filters.role ? eq(sql<string>`${bootcampers.role}`, filters.role) : undefined,
-        filters.region ? eq(bootcampers.region, filters.region) : undefined,
+        filters.region ? hasAccount(sql`"riot_accounts"."region" = ${filters.region}`) : undefined,
       )).orderBy(desc(bootcampers.createdAt));
-      const enriched = await withLiveActivity(players);
-      const linkedIds = [...new Set(players.flatMap((player) => player.linkedToDefaultId ? [player.linkedToDefaultId] : []))];
-      if (linkedIds.length === 0) return enriched;
-      const linkedPlayers = await withLiveActivity(await db.select(playerColumns).from(bootcampers)
-        .where(inArray(bootcampers.id, linkedIds)));
-      const linkedById = new Map(linkedPlayers.map((player) => [player.id, player]));
-      return enriched.map((player) => {
-        if (!player.linkedToDefaultId) return player;
-        const linked = linkedById.get(player.linkedToDefaultId);
-        return {
-          ...player,
-          games: linked?.games ?? [],
-          twitchStreams: linked?.twitchStreams ?? [],
-          status: linked?.status ?? player.status,
-          lastGameId: linked?.lastGameId ?? player.lastGameId,
-          summonerName: player.summonerName || linked?.summonerName || player.summonerName,
-          riotId: player.riotId || linked?.riotId || player.riotId,
-          puuid: player.puuid || linked?.puuid || player.puuid,
-          twitchLogin: player.twitchLogin || linked?.twitchLogin || player.twitchLogin,
-          twitchUserId: player.twitchUserId || linked?.twitchUserId || player.twitchUserId,
-        };
-      });
+      return withActivity(players);
     },
     async findForUser(userId: string) {
       const rows = await db.select({ association: userBootcampers, player: playerColumns })
         .from(userBootcampers)
         .innerJoin(bootcampers, eq(userBootcampers.bootcamperId, bootcampers.id))
         .where(eq(userBootcampers.userId, userId));
-      const players = await withLiveActivity(rows.map((row) => row.player));
+      const players = await withActivity(rows.map((row) => row.player));
       return rows.map(({ association }, index) => {
         const player = players[index];
         return {
@@ -82,12 +93,11 @@ export function createRosterStore(db: NodePgDatabase) {
         };
       });
     },
-    async findLegacyForUser(userId: string) {
-      const players = await db.select(playerColumns).from(bootcampers).where(and(
-        eq(bootcampers.userId, userId),
-        eq(bootcampers.isDefault, false),
-      ));
-      return (await withLiveActivity(players)).map((player) => ({ ...player, userAssociationId: null }));
+    async findOne(id: string) {
+      const players = await db.select(playerColumns).from(bootcampers)
+        .where(eq(bootcampers.id, id)).limit(1);
+      const [player] = await withActivity(players);
+      return player ?? null;
     },
   };
 }

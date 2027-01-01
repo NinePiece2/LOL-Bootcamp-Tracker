@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useFieldArray, useForm } from 'react-hook-form';
 import * as z from 'zod';
+import { Plus, Trash2 } from 'lucide-react';
+import { RegionSelect } from '@/components/region-select';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -33,12 +35,14 @@ import {
 
 const formSchema = z.object({
   name: z.string().optional(),
-  summonerName: z.string().min(1, 'Summoner name is required'),
-  region: z.string().min(1, 'Region is required'),
+  accounts: z.array(z.object({
+    riotId: z.string().trim().min(1, 'Riot ID is required'),
+    region: z.string().min(1, 'Server is required'),
+  })).min(1),
   twitchLogin: z.string().optional(),
   role: z.enum(['pro', 'streamer', 'rookie']).optional(),
   startDate: z.string().min(1, 'Start date is required'),
-  plannedEndDate: z.string().min(1, 'End date is required'),
+  plannedEndDate: z.string().optional(),
 });
 
 interface AddBootcamperDialogProps {
@@ -60,18 +64,18 @@ export function AddBootcamperDialog({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: '',
-      summonerName: '',
-      region: 'kr',
+      accounts: [{ riotId: '', region: 'kr' }],
       twitchLogin: '',
       startDate: new Date().toISOString().split('T')[0],
       plannedEndDate: '',
     },
   });
+  const accounts = useFieldArray({ control: form.control, name: 'accounts' });
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsLoading(true);
     try {
-      const payload = { ...values, listType: currentList };
+      const payload = { ...values, plannedEndDate: values.plannedEndDate || null, listType: currentList };
       console.log('Adding bootcamper with payload:', payload);
       console.log('currentList prop value:', currentList);
       
@@ -158,52 +162,57 @@ export function AddBootcamperDialog({
                 </FormItem>
               )}
             />
-            <FormField
-              control={form.control}
-              name="summonerName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Riot ID</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Hide on bush#KR1" {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    Format: GameName#TAG (e.g., &quot;Hide on bush#KR1&quot;)
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="region"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Region</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select region" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="kr">Korea (KR)</SelectItem>
-                      <SelectItem value="na1">North America (NA)</SelectItem>
-                      <SelectItem value="euw1">Europe West (EUW)</SelectItem>
-                      <SelectItem value="eun1">Europe Nordic & East (EUNE)</SelectItem>
-                      <SelectItem value="br1">Brazil (BR)</SelectItem>
-                      <SelectItem value="jp1">Japan (JP)</SelectItem>
-                      <SelectItem value="la1">Latin America North (LAN)</SelectItem>
-                      <SelectItem value="la2">Latin America South (LAS)</SelectItem>
-                      <SelectItem value="oc1">Oceania (OCE)</SelectItem>
-                      <SelectItem value="tr1">Turkey (TR)</SelectItem>
-                      <SelectItem value="ru">Russia (RU)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <fieldset className="space-y-3">
+              <legend className="mb-2 font-medium">Riot accounts</legend>
+              {accounts.fields.map((account, index) => (
+                <div key={account.id} className="grid items-start gap-2 sm:grid-cols-[1fr_12rem_auto]">
+                  <FormField
+                    control={form.control}
+                    name={`accounts.${index}.riotId`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormControl>
+                          <Input aria-label={`Riot ID ${index + 1}`} placeholder="Hide on bush#KR1" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name={`accounts.${index}.region`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <RegionSelect label={`Server ${index + 1}`} value={field.value} onValueChange={field.onChange} />
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove account ${index + 1}`}
+                    disabled={accounts.fields.length === 1}
+                    onClick={() => accounts.remove(index)}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              ))}
+              <p className="text-muted-foreground text-sm">
+                Use GameName#TAG. The first account is the primary one.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={accounts.fields.length >= 10}
+                onClick={() => accounts.append({ riotId: '', region: 'kr' })}
+              >
+                <Plus className="size-4" /> Add another account
+              </Button>
+            </fieldset>
             <FormField
               control={form.control}
               name="twitchLogin"
@@ -261,7 +270,7 @@ export function AddBootcamperDialog({
                 name="plannedEndDate"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Planned End Date</FormLabel>
+                    <FormLabel>Planned End Date (Optional)</FormLabel>
                     <FormControl>
                       <Input type="date" {...field} />
                     </FormControl>

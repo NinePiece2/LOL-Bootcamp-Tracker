@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -10,8 +9,9 @@ import { createPlayrateStore } from '../src/lib/drizzle/playrates';
 import { createUserLayoutStore } from '../src/lib/drizzle/user-layout';
 import { createTrackingStore } from '../src/lib/drizzle/tracking';
 import { createBootcamperStore } from '../src/lib/drizzle/bootcamper';
+import { applyMigrations } from './apply-migrations';
 
-test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQL schema', async () => {
+test('applies the Drizzle migrations and exercises stores in an isolated PostgreSQL schema', async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, 'DATABASE_URL is required for the integration test');
 
@@ -23,8 +23,7 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
     await admin.query(`CREATE SCHEMA "${schema}"`);
     created = true;
     testPool = new Pool({ connectionString, options: `-c search_path=${schema}` });
-    const migration = await readFile('drizzle/0000_initial.sql', 'utf8');
-    await testPool.query(migration.replaceAll('"public".', `"${schema}".`));
+    await applyMigrations(testPool, schema);
     // Prisma's existing tables do not have these database-side defaults.
     await testPool.query(`
       ALTER TABLE user_layouts ALTER COLUMN id DROP DEFAULT, ALTER COLUMN updated_at DROP DEFAULT;
@@ -32,12 +31,12 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
       ALTER TABLE twitch_streams ALTER COLUMN id DROP DEFAULT;
     `);
     await testPool.query(`
-      INSERT INTO users (id, email, password, username)
-      VALUES ('user-a', 'a@example.test', 'hash', 'Alpha'),
-             ('user-b', 'b@example.test', 'hash', 'Bravo')
+      INSERT INTO users (id, email, username)
+      VALUES ('user-a', 'a@example.test', 'Alpha'),
+             ('user-b', 'b@example.test', 'Bravo')
     `);
     await assert.rejects(
-      testPool.query("INSERT INTO users (email, password, username) VALUES ('c@example.test', 'hash', 'alpha')"),
+      testPool.query("INSERT INTO users (email, username) VALUES ('c@example.test', 'alpha')"),
       { code: '23505' },
     );
     const store = createUserLayoutStore(drizzle(testPool));
@@ -67,38 +66,45 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
     assert.equal(allPlayrates[0].patch, '1.1');
 
     await testPool.query(`
-      INSERT INTO bootcampers (id, puuid, summoner_name, region, start_date, planned_end_date, linked_to_default_id)
-      VALUES ('canonical', 'puuid-1', 'Player', 'KR', '2026-01-01', '2026-02-01', NULL),
-             ('reference', 'puuid-1', 'Player', 'KR', '2026-01-01', '2026-02-01', 'canonical')
+      INSERT INTO bootcampers (id, start_date, planned_end_date)
+      VALUES ('canonical', '2026-01-01', '2026-02-01'), ('other', '2026-01-01', NULL);
+      INSERT INTO riot_accounts (id, bootcamper_id, puuid, summoner_name, region, is_primary)
+      VALUES ('main', 'canonical', 'puuid-1', 'Player', 'kr', true),
+             ('smurf', 'canonical', 'puuid-2', 'Smurf', 'euw1', false),
+             ('other-main', 'other', 'puuid-3', 'Other', 'kr', true)
     `);
     await testPool.query(`
-      INSERT INTO games (id, riot_game_id, bootcamper_id, started_at, status, match_data)
-      VALUES ('old', 'riot-old', 'canonical', '2026-01-01', 'live', '{"game": "old"}'),
-             ('active', 'riot-active', 'canonical', '2026-01-02', 'in_progress', '{"game": "active"}'),
-             ('finished', 'riot-finished', 'canonical', '2026-01-03', 'completed', '{"game": "finished"}')
+      INSERT INTO games (id, riot_game_id, bootcamper_id, account_id, started_at, status, match_data)
+      VALUES ('old', 'riot-old', 'canonical', 'main', '2026-01-01', 'live', '{"game": "old"}'),
+             ('active', 'riot-active', 'canonical', 'main', '2026-01-02', 'in_progress', '{"game": "active"}'),
+             ('finished', 'riot-finished', 'canonical', 'main', '2026-01-03', 'completed', '{"game": "finished"}')
     `);
     const currentGames = createCurrentGameStore(drizzle(testPool));
-    assert.equal((await currentGames.findBootcamperById('reference'))?.linkedToDefaultId, 'canonical');
-    assert.equal((await currentGames.findBootcamperByPuuid('puuid-1'))?.puuid, 'puuid-1');
-    assert.equal(await currentGames.findActiveGame('reference'), null);
-    assert.deepEqual((await currentGames.findActiveGame('canonical'))?.matchData, { game: 'active' });
+    assert.equal(await currentGames.findActiveGame({}), null);
+    assert.equal(await currentGames.findActiveGame({ accountId: 'smurf' }), null);
+    assert.equal(await currentGames.findActiveGame({ bootcamperId: 'other' }), null);
+    assert.deepEqual(await currentGames.findActiveGame({ bootcamperId: 'canonical' }), {
+      matchData: { game: 'active' }, puuid: 'puuid-1', summonerName: 'Player',
+    });
+    assert.deepEqual((await currentGames.findActiveGame({ puuid: 'puuid-1' }))?.matchData, { game: 'active' });
 
     const tracking = createTrackingStore(drizzle(testPool));
     await testPool.query("UPDATE bootcampers SET twitch_user_id = 'twitch-1', twitch_login = 'player', updated_at = '2020-01-01' WHERE id = 'canonical'");
+    await testPool.query("UPDATE riot_accounts SET updated_at = '2020-01-01' WHERE id = 'main'");
     assert.equal((await tracking.findBootcamperByTwitchId('twitch-1'))?.id, 'canonical');
     assert.equal((await tracking.findBootcamperById('canonical'))?.twitchLogin, 'player');
     assert.equal(await tracking.findBootcamperByTwitchId('missing'), null);
-    await tracking.updatePlayerName('canonical', 'Renamed', 'Renamed#KR1');
-    const renamed = await testPool.query("SELECT summoner_name, riot_id, updated_at FROM bootcampers WHERE id = 'canonical'");
+    await tracking.updatePlayerName('main', 'Renamed', 'Renamed#KR1');
+    const renamed = await testPool.query("SELECT summoner_name, riot_id, updated_at FROM riot_accounts WHERE id = 'main'");
     assert.equal(renamed.rows[0].summoner_name, 'Renamed');
     assert.equal(renamed.rows[0].riot_id, 'Renamed#KR1');
     assert.ok(renamed.rows[0].updated_at > new Date('2020-01-01'));
-    assert.equal((await tracking.findPlayersWithPuuid()).length, 2);
+    assert.equal((await tracking.findPlayersWithPuuid()).length, 3);
     await assert.rejects(tracking.updatePlayerName('missing', 'Nobody', 'Nobody#KR1'));
     await assert.rejects(tracking.updateStreamOnline('missing', 'twitch-1', 'https://www.twitch.tv/player', new Date()));
 
     await tracking.createStream('canonical', 'twitch-1', 'https://www.twitch.tv/player', new Date('2026-01-01'));
-    await tracking.createStream('reference', 'twitch-2', 'https://www.twitch.tv/other', new Date('2026-01-01'));
+    await tracking.createStream('other', 'twitch-2', 'https://www.twitch.tv/other', new Date('2026-01-01'));
     const stream = await tracking.findLatestStream('canonical');
     assert.ok(stream);
     await tracking.markStreamsOffline('canonical', new Date('2026-01-02'));
@@ -111,15 +117,15 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
     streams = await testPool.query('SELECT bootcamper_id, live FROM twitch_streams ORDER BY bootcamper_id');
     assert.deepEqual(streams.rows, [
       { bootcamper_id: 'canonical', live: false },
-      { bootcamper_id: 'reference', live: true },
+      { bootcamper_id: 'other', live: true },
     ]);
 
     const players = createBootcamperStore(drizzle(testPool));
     assert.equal(await players.find('missing'), null);
     assert.equal(await players.findWithHistory('missing'), null);
     await testPool.query(`
-      INSERT INTO games (id, riot_game_id, bootcamper_id, started_at, status)
-      SELECT 'extra-' || n, 'riot-extra-' || n, 'canonical',
+      INSERT INTO games (id, riot_game_id, bootcamper_id, account_id, started_at, status)
+      SELECT 'extra-' || n, 'riot-extra-' || n, 'canonical', 'main',
              timestamp '2026-02-01' + n * interval '1 day', 'completed'
       FROM generate_series(1, 12) n
     `);
@@ -129,6 +135,31 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
     assert.equal(history.games[0].id, 'extra-12');
     assert.equal(history.games[9].id, 'extra-3');
     assert.equal(history.twitchStreams.length, 1);
+    assert.deepEqual(history.accounts.map((account) => account.id), ['main', 'smurf']);
+
+    const extra = { puuid: 'puuid-4', region: 'na1', summonerName: 'Third' };
+    const added = await players.addAccount('canonical', extra);
+    assert.equal(added?.isPrimary, false);
+    assert.equal(await players.addAccount('canonical', extra), null);
+    assert.equal((await players.updateAccount('canonical', 'smurf', { account: extra })).error, 'duplicate');
+    assert.equal((await players.updateAccount('other', 'smurf', { makePrimary: true })).error, 'not_found');
+    await players.updateAccount('canonical', 'smurf', { makePrimary: true });
+    const primaries = () => testPool!.query(
+      "SELECT id FROM riot_accounts WHERE bootcamper_id = 'canonical' AND is_primary",
+    );
+    assert.deepEqual((await primaries()).rows, [{ id: 'smurf' }]);
+    // Pointing an account at a different Riot account drops its ranks and keeps it primary
+    await testPool.query("UPDATE riot_accounts SET current_solo_tier = 'GOLD' WHERE id = 'smurf'");
+    const replaced = await players.updateAccount('canonical', 'smurf', {
+      account: { puuid: 'puuid-5', region: 'euw1', summonerName: 'New' },
+    });
+    assert.equal(replaced.account?.currentSoloTier, null);
+    assert.equal(replaced.account?.isPrimary, true);
+    assert.equal(await players.deleteAccount('canonical', replaced.account!.id), 'deleted');
+    assert.deepEqual((await primaries()).rows, [{ id: 'main' }]);
+    assert.equal(await players.deleteAccount('other', 'other-main'), 'last_account');
+    assert.equal(await players.deleteAccount('other', 'main'), 'not_found');
+
     const before = await players.update('canonical', {});
     assert.equal(before.updatedAt.getTime(), history.updatedAt.getTime());
     const changed = await players.update('canonical', {
@@ -156,7 +187,7 @@ test('applies the Drizzle baseline and exercises stores in an isolated PostgreSQ
     await assert.rejects(players.deleteAssociation('assoc-a'));
     await players.delete('canonical');
     assert.equal(await players.find('canonical'), null);
-    assert.equal(await players.find('reference'), null);
+    assert.deepEqual((await testPool.query('SELECT id FROM riot_accounts')).rows, [{ id: 'other-main' }]);
     assert.equal(await players.findAssociation('assoc-b'), null);
     await assert.rejects(players.delete('canonical'));
 

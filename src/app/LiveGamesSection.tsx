@@ -58,6 +58,8 @@ interface Bootcamper {
   summonerName: string;
   riotId?: string | null;
   puuid?: string;
+  accountId?: string | null;
+  region?: string;
   games?: GameData[];
 }
 
@@ -314,7 +316,9 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
           if (cancelled) return null;
           
           try {
-            const res = await fetch(`/api/current-champ?bootcamperId=${encodeURIComponent(id)}`);
+            const accountId = inGameBootcampers.find(b => b.id === id)?.accountId;
+            const query = accountId ? `accountId=${encodeURIComponent(accountId)}` : `bootcamperId=${encodeURIComponent(id)}`;
+            const res = await fetch(`/api/current-champ?${query}`);
             if (res.ok) {
               const data = await res.json();
               // Cache the champion name for future enrichments
@@ -470,7 +474,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
     <div className="space-y-3">
       {/* Focused bootcamper details (render once) */}
       {focusedBootcamper && focusedGame && (
-        <div className="p-4 bg-gradient-to-r from-gray-900/60 to-gray-900/30 rounded-xl border border-gray-800 shadow-sm">
+        <div className="p-4 bg-gradient-to-r from-neutral-900/60 to-neutral-900/30 rounded-xl border border-neutral-800 shadow-sm">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               {/* avatar: prefer champion icon, fall back to role icon, then initial */}
@@ -516,7 +520,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-lg font-semibold text-white">{focusedBootcamper.name || focusedBootcamper.summonerName}</span>
-                  <GameProfileLinks riotId={focusedBootcamper.riotId || null} summonerName={focusedBootcamper.summonerName} size="sm" />
+                  <GameProfileLinks riotId={focusedBootcamper.riotId || null} summonerName={focusedBootcamper.summonerName} region={focusedBootcamper.region} size="sm" />
                 </div>
                 <div className="text-xs text-gray-400 mt-1">Started {formatDistanceToNow(new Date(focusedGame.startedAt), { addSuffix: true })}</div>
               </div>
@@ -561,7 +565,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
 
       {/* If we're in focusOnly mode, render the full lobby once for the focused bootcamper (if expanded) */}
       {focusOnly && focusedBootcamper && focusedGame && (focusedIsExpanded || expandedByDefault) && (
-        <div className="mt-3 bg-gradient-to-b from-gray-900/40 to-gray-900/10 rounded-lg border border-gray-800 p-4">
+        <div className="mt-3 bg-gradient-to-b from-neutral-900/40 to-neutral-900/10 rounded-lg border border-neutral-800 p-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[100, 200].map((teamId) => {
               const roleOrder = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'];
@@ -576,7 +580,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
               if (teamPlayers.length === 0) return null;
 
               return (
-                <div key={teamId} className="bg-gray-900/40 rounded-lg p-3">
+                <div key={teamId} className="bg-neutral-900/40 rounded-lg p-3">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                           <span className={`h-3 w-3 rounded-full ${teamId === 100 ? 'bg-blue-400' : 'bg-red-400'}`} />
@@ -685,7 +689,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                  <GameProfileLinks riotId={p.riotId || null} summonerName={p.summonerName || p.riotIdGameName || ''} size="sm" className="flex-shrink-0" />
+                                  <GameProfileLinks riotId={p.riotId || null} summonerName={p.summonerName || p.riotIdGameName || ''} region={focusedBootcamper?.region} size="sm" className="flex-shrink-0" />
                                 </div>
                               </div>
                             );
@@ -755,7 +759,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
           return (
             <div
               key={bootcamper.id}
-              className="p-3 bg-gray-900/50 rounded-lg border border-gray-800 hover:border-gray-700 transition-colors"
+              className="p-3 bg-neutral-900/50 rounded-lg border border-neutral-800 hover:border-neutral-700 transition-colors"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -765,6 +769,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                   <GameProfileLinks 
                     riotId={bootcamper.riotId || null}
                     summonerName={bootcamper.summonerName}
+                    region={bootcamper.region}
                     size="sm"
                   />
                 </div>
@@ -814,7 +819,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                 </div>
               )}
               {isExpanded && lobby.length > 0 && !focusOnly && !alreadyRendered && (
-                <div className="mt-3 bg-gray-950/80 rounded p-2 border border-gray-800">
+                <div className="mt-3 bg-neutral-950/80 rounded p-2 border border-neutral-800">
                   <div className="space-y-4">
                     {[100, 200].map((teamId) => {
                       // Define role order for sorting (using API position names)
@@ -922,6 +927,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
                                   <GameProfileLinks 
                                     riotId={p.riotId || null}
                                     summonerName={p.summonerName || p.riotIdGameName || ''}
+                                    region={bootcamper.region}
                                     size="sm"
                                     className="flex-shrink-0"
                                   />
@@ -983,7 +989,7 @@ const LiveGamesSection: React.FC<LiveGamesSectionProps> = ({
         })
       ) : (
         <div className="text-center py-8">
-          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-gray-800 flex items-center justify-center">
+          <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-neutral-800 flex items-center justify-center">
             <svg className="w-6 h-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
             </svg>

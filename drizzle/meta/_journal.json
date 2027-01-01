@@ -5,29 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1798328502125,
+      "when": 1798767271690,
       "tag": "0000_initial",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1798330736448,
-      "tag": "0001_curly_slyde",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1798335796416,
-      "tag": "0002_fluffy_vengeance",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1798344723008,
-      "tag": "0003_happy_tomorrow_man",
       "breakpoints": true
     }
   ]

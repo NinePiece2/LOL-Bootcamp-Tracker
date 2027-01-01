@@ -43,6 +43,14 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Tailwind's dark grays are blue-tinted and read as navy on black, so use neutral values. */
+@theme {
+  --color-gray-700: oklch(0.371 0 0);
+  --color-gray-800: oklch(0.269 0 0);
+  --color-gray-900: oklch(0.205 0 0);
+  --color-gray-950: oklch(0.145 0 0);
+}
+
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
@@ -128,7 +136,7 @@
 
 .card-modern {
   background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%);
-  border: 1px solid rgba(55, 65, 81, 0.5);
+  border: 1px solid rgba(64, 64, 64, 0.5);
   border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
   backdrop-filter: blur(8px);
@@ -136,9 +144,8 @@
 }
 
 .card-modern:hover {
-  transform: translateY(-2px);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-  border-color: rgba(55, 65, 81, 0.7);
+  border-color: rgba(64, 64, 64, 0.7);
 }
 
 .gradient-text {
@@ -208,9 +215,10 @@
   animation: shimmer 3s ease-in-out infinite;
 }
 
-/* Smooth transitions for all interactive elements */
-* {
-  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;
+/* Smooth colour changes on controls. Transforms are left alone: animating them
+   makes positioned popups (menus, selects, tooltips) fly in from off-screen. */
+:where(a, button, input, select, textarea, [role="button"]) {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   transition-duration: 150ms;
 }
@@ -221,10 +229,6 @@
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
-  }
-
-  .card-modern:hover {
-    transform: none;
   }
 }
 

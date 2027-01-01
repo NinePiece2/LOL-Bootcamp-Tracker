@@ -15,10 +15,15 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-type Player struct {
-	ID, PUUID, Region, SummonerName, Status       string
-	RiotID, LastGameID, TwitchUserID, TwitchLogin *string
-	IsDefault                                     bool
+// Account is one Riot account of a bootcamper.
+type Account struct {
+	ID, BootcamperID, PUUID, Region, SummonerName, Status string
+	RiotID, LastGameID                                    *string
+}
+
+type Streamer struct {
+	BootcamperID              string
+	TwitchUserID, TwitchLogin *string
 }
 
 // DatabaseConfig translates Prisma's schema URL parameter to pgx search_path.
@@ -49,6 +54,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	var ready bool
 	err := s.pool.QueryRow(ctx, `SELECT
 		to_regclass('bootcampers') IS NOT NULL AND to_regclass('games') IS NOT NULL
+		AND to_regclass('riot_accounts') IS NOT NULL
 		AND to_regclass('auth_sessions') IS NOT NULL AND to_regclass('worker_outbox') IS NOT NULL
 		AND to_regclass('drizzle.__drizzle_migrations') IS NOT NULL`).Scan(&ready)
 	if err != nil {
@@ -60,41 +66,55 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) Player(ctx context.Context, id string) (*Player, error) {
-	var player Player
+func (s *Store) Account(ctx context.Context, id string) (*Account, error) {
+	var account Account
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, puuid, region, summoner_name, status, riot_id, last_game_id,
-		       twitch_user_id, twitch_login, is_default
-		FROM bootcampers WHERE id = $1`, id).Scan(
-		&player.ID, &player.PUUID, &player.Region, &player.SummonerName, &player.Status,
-		&player.RiotID, &player.LastGameID, &player.TwitchUserID, &player.TwitchLogin, &player.IsDefault,
+		SELECT id, bootcamper_id, puuid, region, summoner_name, status, riot_id, last_game_id
+		FROM riot_accounts WHERE id = $1`, id).Scan(
+		&account.ID, &account.BootcamperID, &account.PUUID, &account.Region,
+		&account.SummonerName, &account.Status, &account.RiotID, &account.LastGameID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("fetch player: %w", err)
+		return nil, fmt.Errorf("fetch account: %w", err)
 	}
-	return &player, nil
+	return &account, nil
 }
 
-func (s *Store) UpdateName(ctx context.Context, player *Player, account riot.RiotAccount) error {
-	if account.GameName == "" || account.TagLine == "" {
+func (s *Store) Streamer(ctx context.Context, bootcamperID string) (*Streamer, error) {
+	var streamer Streamer
+	err := s.pool.QueryRow(ctx, `SELECT id, twitch_user_id, twitch_login FROM bootcampers WHERE id = $1`,
+		bootcamperID).Scan(&streamer.BootcamperID, &streamer.TwitchUserID, &streamer.TwitchLogin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("fetch streamer: %w", err)
+	}
+	return &streamer, nil
+}
+
+func (s *Store) UpdateName(ctx context.Context, account *Account, riotAccount riot.RiotAccount) error {
+	if riotAccount.GameName == "" || riotAccount.TagLine == "" {
 		return errors.New("Riot account response has no game name or tag")
 	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE bootcampers SET summoner_name = $2, riot_id = $3, updated_at = now()
-		WHERE id = $1 OR (linked_to_default_id = $1 AND NOT is_default)`,
-		player.ID, account.GameName, account.GameName+"#"+account.TagLine)
+		UPDATE riot_accounts SET summoner_name = $3, riot_id = $4, updated_at = now()
+		WHERE puuid = $1 AND region = $2`,
+		account.PUUID, account.Region, riotAccount.GameName, riotAccount.GameName+"#"+riotAccount.TagLine)
 	if err != nil {
 		return fmt.Errorf("update player name: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) SaveMatch(ctx context.Context, playerID, gameID string, match []byte) error {
-	_, err := s.pool.Exec(ctx, `UPDATE games SET match_data = $3::jsonb
-		WHERE bootcamper_id = $1 AND riot_game_id = $2`, playerID, gameID, string(match))
+func (s *Store) SaveMatch(ctx context.Context, account *Account, gameID string, match []byte) error {
+	_, err := s.pool.Exec(ctx, `UPDATE games SET match_data = $4::jsonb
+		WHERE riot_game_id = $3
+		AND account_id IN (SELECT id FROM riot_accounts WHERE puuid = $1 AND region = $2)`,
+		account.PUUID, account.Region, gameID, string(match))
 	if err != nil {
 		return fmt.Errorf("save match data: %w", err)
 	}

@@ -12,37 +12,51 @@ import (
 	bullmq "github.com/taskforcesh/bullmq-go"
 )
 
-func (s *Store) StartGame(ctx context.Context, player *Player, gameID string, startedAt time.Time, data []byte) error {
+// lockAccounts locks every row for this Riot account, in a stable order.
+func lockAccounts(ctx context.Context, tx pgx.Tx, account *Account) error {
+	_, err := tx.Exec(ctx, `SELECT id FROM riot_accounts WHERE puuid = $1 AND region = $2
+		ORDER BY id FOR UPDATE`, account.PUUID, account.Region)
+	if err != nil {
+		return fmt.Errorf("lock accounts: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) StartGame(ctx context.Context, account *Account, gameID string, startedAt time.Time, data []byte) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin game update: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockAccounts(ctx, tx, account); err != nil {
+		return err
+	}
 	var status string
 	var currentID *string
-	err = tx.QueryRow(ctx, `SELECT status, last_game_id FROM bootcampers WHERE id = $1 FOR UPDATE`, player.ID).
+	err = tx.QueryRow(ctx, `SELECT status, last_game_id FROM riot_accounts WHERE id = $1`, account.ID).
 		Scan(&status, &currentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("lock player for game update: %w", err)
+		return fmt.Errorf("read account for game update: %w", err)
 	}
 	if status == "in_game" && currentID != nil && *currentID == gameID {
 		return nil
 	}
 	_, err = tx.Exec(ctx, `
-		UPDATE bootcampers SET status = 'in_game', last_game_id = $2, updated_at = now()
-		WHERE id = $1 OR (linked_to_default_id = $1 AND NOT is_default)`,
-		player.ID, gameID)
+		UPDATE riot_accounts SET status = 'in_game', last_game_id = $3, updated_at = now()
+		WHERE puuid = $1 AND region = $2`,
+		account.PUUID, account.Region, gameID)
 	if err != nil {
-		return fmt.Errorf("update live player: %w", err)
+		return fmt.Errorf("update live account: %w", err)
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO games (bootcamper_id, riot_game_id, started_at, status, match_data)
-		VALUES ($1, $2, $3, 'in_progress', $4::jsonb)
-		ON CONFLICT (riot_game_id, bootcamper_id) DO UPDATE SET status = 'in_progress', match_data = EXCLUDED.match_data`,
-		player.ID, gameID, startedAt, string(data))
+		INSERT INTO games (bootcamper_id, account_id, riot_game_id, started_at, status, match_data)
+		SELECT bootcamper_id, id, $3, $4, 'in_progress', $5::jsonb
+		FROM riot_accounts WHERE puuid = $1 AND region = $2
+		ON CONFLICT (riot_game_id, account_id) DO UPDATE SET status = 'in_progress', match_data = EXCLUDED.match_data`,
+		account.PUUID, account.Region, gameID, startedAt, string(data))
 	if err != nil {
 		return fmt.Errorf("save live game: %w", err)
 	}
@@ -52,36 +66,41 @@ func (s *Store) StartGame(ctx context.Context, player *Player, gameID string, st
 	return nil
 }
 
-func (s *Store) EndGame(ctx context.Context, player *Player) error {
+func (s *Store) EndGame(ctx context.Context, account *Account) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin game completion: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockAccounts(ctx, tx, account); err != nil {
+		return err
+	}
 	var status string
 	var gameID *string
-	err = tx.QueryRow(ctx, `SELECT status, last_game_id FROM bootcampers WHERE id = $1 FOR UPDATE`, player.ID).
+	err = tx.QueryRow(ctx, `SELECT status, last_game_id FROM riot_accounts WHERE id = $1`, account.ID).
 		Scan(&status, &gameID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("lock player for game completion: %w", err)
+		return fmt.Errorf("read account for game completion: %w", err)
 	}
 	if status != "in_game" || gameID == nil || *gameID == "" {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE bootcampers SET status='idle', updated_at=now()
-		WHERE id=$1 OR (linked_to_default_id=$1 AND NOT is_default)`, player.ID)
+	_, err = tx.Exec(ctx, `UPDATE riot_accounts SET status='idle', updated_at=now()
+		WHERE puuid = $1 AND region = $2`, account.PUUID, account.Region)
 	if err != nil {
-		return fmt.Errorf("mark player idle: %w", err)
+		return fmt.Errorf("mark account idle: %w", err)
 	}
 	_, err = tx.Exec(ctx, `UPDATE games SET status='completed', ended_at=now()
-		WHERE bootcamper_id=$1 AND riot_game_id=$2 AND status IN ('live', 'in_progress')`, player.ID, *gameID)
+		WHERE riot_game_id = $3 AND status IN ('live', 'in_progress')
+		AND account_id IN (SELECT id FROM riot_accounts WHERE puuid = $1 AND region = $2)`,
+		account.PUUID, account.Region, *gameID)
 	if err != nil {
 		return fmt.Errorf("complete game: %w", err)
 	}
-	data, err := json.Marshal(map[string]string{"bootcamperId": player.ID, "gameId": *gameID})
+	data, err := json.Marshal(map[string]string{"accountId": account.ID, "gameId": *gameID})
 	if err != nil {
 		return fmt.Errorf("encode follow-up job: %w", err)
 	}
@@ -89,7 +108,7 @@ func (s *Store) EndGame(ctx context.Context, player *Player) error {
 		name  string
 		delay time.Duration
 	}{{"match", time.Minute}, {"rank", 95 * time.Second}} {
-		id := task.name + "-" + player.ID + "-" + *gameID
+		id := task.name + "-" + account.ID + "-" + *gameID
 		_, err = tx.Exec(ctx, `INSERT INTO worker_outbox (id, name, data, run_after)
 			VALUES ($1, $2, $3::jsonb, now() + $4 * interval '1 second') ON CONFLICT (id) DO NOTHING`,
 			id, task.name, string(data), int(task.delay.Seconds()))

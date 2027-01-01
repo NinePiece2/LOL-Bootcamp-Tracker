@@ -41,9 +41,54 @@ async function compressProfileImage(imageBuffer: Uint8Array, bootcamperId: strin
   }
 }
 
+type RankRow = Awaited<ReturnType<typeof rankStore.findDefaults>>[number];
+
+function rankData(
+  tier: string | null,
+  rank: string | null,
+  leaguePoints: number | null,
+  ladderPosition: number | null,
+  wins = 0,
+  losses = 0,
+) {
+  if (!tier || rank === null || leaguePoints === null) return null;
+  const games = wins + losses;
+  return { tier, rank, leaguePoints, ladderPosition, wins, losses, winRate: games > 0 ? (wins / games) * 100 : 0 };
+}
+
+async function toEntry(row: RankRow, liveStreamers: Set<string>) {
+  return {
+    id: row.id, // account id; one leaderboard row per account
+    bootcamperId: row.bootcamperId,
+    summonerName: row.summonerName,
+    name: row.name || null,
+    riotId: row.riotId,
+    region: row.region,
+    role: row.role,
+    status: row.status,
+    twitchIsLive: liveStreamers.has(row.bootcamperId),
+    twitchLogin: row.twitchLogin,
+    twitchProfileImage: row.twitchProfileImage
+      ? await compressProfileImage(row.twitchProfileImage, row.bootcamperId)
+      : null,
+    gamesPlayed: row.gamesPlayed,
+    soloQueue: rankData(
+      row.currentSoloTier, row.currentSoloRank, row.currentSoloLP, row.currentSoloLadderPosition,
+      row.currentSoloWins ?? 0, row.currentSoloLosses ?? 0,
+    ),
+    flexQueue: rankData(
+      row.currentFlexTier, row.currentFlexRank, row.currentFlexLP, row.currentFlexLadderPosition,
+      row.currentFlexWins ?? 0, row.currentFlexLosses ?? 0,
+    ),
+    // Fall back to the flex peak if there is no solo peak.
+    peakRank: rankData(row.peakSoloTier, row.peakSoloRank, row.peakSoloLP, row.peakSoloLadderPosition)
+      ?? rankData(row.peakFlexTier, row.peakFlexRank, row.peakFlexLP, row.peakFlexLadderPosition),
+  };
+}
+
 /**
  * GET /api/bootcampers/ranks
- * Fetch current rank data for all bootcampers from database (updated by worker)
+ * Fetch current rank data for every bootcamper account (updated by worker)
  */
 export async function GET(request: NextRequest) {
   try {
@@ -54,198 +99,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid list type' }, { status: 400 });
     }
 
-    // If the user requested their personal list, prefer the association table
-    if (session?.user && listType === 'user') {
-      // Fetch associations and include canonical bootcamper data (including rank fields and images)
-      const associations = await rankStore.findForUser(session.user.id);
+    const [rows, liveStreamers] = await Promise.all([
+      session?.user && listType === 'user'
+        ? rankStore.findForUser(session.user.id)
+        : rankStore.findDefaults(new Date()),
+      rankStore.findLiveStreamerIds(),
+    ]);
 
-      const ranksDataPromises = associations.map(async (assoc) => {
-        const b = assoc.bootcamper;
-
-        const gamesPlayed = b._count?.games || 0;
-
-        // peak rank
-        let peakRank = null;
-        if (b.peakSoloTier && b.peakSoloRank !== null && b.peakSoloLP !== null) {
-          peakRank = {
-            tier: b.peakSoloTier,
-            rank: b.peakSoloRank,
-            leaguePoints: b.peakSoloLP,
-            wins: 0,
-            losses: 0,
-            winRate: 0,
-          };
-        } else if (b.peakFlexTier && b.peakFlexRank !== null && b.peakFlexLP !== null) {
-          peakRank = {
-            tier: b.peakFlexTier,
-            rank: b.peakFlexRank,
-            leaguePoints: b.peakFlexLP,
-            wins: 0,
-            losses: 0,
-            winRate: 0,
-          };
-        }
-
-        let compressedImage: string | null = null;
-        if (b.twitchProfileImage) {
-          compressedImage = await compressProfileImage(b.twitchProfileImage, assoc.id);
-        }
-
-        return {
-          id: assoc.id, // use association id so frontend can reference userAssociationId
-          summonerName: b.summonerName,
-          name: assoc.nameOverride || b.name || null,
-          riotId: b.riotId,
-          region: b.region,
-          role: b.role,
-          status: b.status,
-          twitchIsLive: await rankStore.isLive(b.id),
-          twitchLogin: b.twitchLogin,
-          twitchProfileImage: compressedImage,
-          gamesPlayed,
-          soloQueue: b.currentSoloTier
-            ? {
-                tier: b.currentSoloTier,
-                rank: b.currentSoloRank!,
-                leaguePoints: b.currentSoloLP!,
-                wins: b.currentSoloWins || 0,
-                losses: b.currentSoloLosses || 0,
-                winRate:
-                  (b.currentSoloWins || 0) + (b.currentSoloLosses || 0) > 0
-                    ? ((b.currentSoloWins || 0) / ((b.currentSoloWins || 0) + (b.currentSoloLosses || 0))) * 100
-                    : 0,
-              }
-            : null,
-          flexQueue: b.currentFlexTier
-            ? {
-                tier: b.currentFlexTier,
-                rank: b.currentFlexRank!,
-                leaguePoints: b.currentFlexLP!,
-                wins: b.currentFlexWins || 0,
-                losses: b.currentFlexLosses || 0,
-                winRate:
-                  (b.currentFlexWins || 0) + (b.currentFlexLosses || 0) > 0
-                    ? ((b.currentFlexWins || 0) / ((b.currentFlexWins || 0) + (b.currentFlexLosses || 0))) * 100
-                    : 0,
-              }
-            : null,
-          peakRank: peakRank
-            ? {
-                tier: peakRank.tier,
-                rank: peakRank.rank,
-                leaguePoints: peakRank.leaguePoints,
-                wins: peakRank.wins,
-                losses: peakRank.losses,
-                winRate:
-                  peakRank.wins + peakRank.losses > 0
-                    ? (peakRank.wins / (peakRank.wins + peakRank.losses)) * 100
-                    : 0,
-              }
-            : null,
-        };
-      });
-
-      const ranksData = await Promise.all(ranksDataPromises);
-      return NextResponse.json(ranksData);
-    }
-
-    const bootcampers = await rankStore.findDefaults(new Date());
-
-    // Process images in parallel for better performance and get game counts for user references
-    const ranksDataPromises = bootcampers.map(async (bootcamper) => {
-      let gamesPlayed = bootcamper._count.games;
-      if (bootcamper.linkedToDefaultId && gamesPlayed === 0) {
-        const defaultBootcamper = await rankStore.findCompletedCount(bootcamper.linkedToDefaultId);
-        gamesPlayed = defaultBootcamper?._count.games || 0;
-      }
-
-      // Get peak rank from database (stored by worker)
-      let peakRank = null;
-      if (bootcamper.peakSoloTier && bootcamper.peakSoloRank !== null && bootcamper.peakSoloLP !== null) {
-        peakRank = {
-          tier: bootcamper.peakSoloTier,
-          rank: bootcamper.peakSoloRank,
-          leaguePoints: bootcamper.peakSoloLP,
-          wins: 0,
-          losses: 0,
-          winRate: 0,
-        };
-      } else if (bootcamper.peakFlexTier && bootcamper.peakFlexRank !== null && bootcamper.peakFlexLP !== null) {
-        // Fall back to flex peak if no solo peak
-        peakRank = {
-          tier: bootcamper.peakFlexTier,
-          rank: bootcamper.peakFlexRank,
-          leaguePoints: bootcamper.peakFlexLP,
-          wins: 0,
-          losses: 0,
-          winRate: 0,
-        };
-      }
-
-      // Compress profile image if it exists
-      let compressedImage: string | null = null;
-      if (bootcamper.twitchProfileImage) {
-        compressedImage = await compressProfileImage(bootcamper.twitchProfileImage, bootcamper.id);
-      }
-
-      return {
-        id: bootcamper.id,
-        summonerName: bootcamper.summonerName,
-        name: bootcamper.name || null,
-        riotId: bootcamper.riotId,
-        region: bootcamper.region,
-        role: bootcamper.role,
-        status: bootcamper.status,
-        twitchIsLive: await rankStore.isLive(bootcamper.id),
-        twitchLogin: bootcamper.twitchLogin,
-        twitchProfileImage: compressedImage,
-        gamesPlayed: gamesPlayed,
-        soloQueue: bootcamper.currentSoloTier
-          ? {
-              tier: bootcamper.currentSoloTier,
-              rank: bootcamper.currentSoloRank!,
-              leaguePoints: bootcamper.currentSoloLP!,
-              wins: bootcamper.currentSoloWins || 0,
-              losses: bootcamper.currentSoloLosses || 0,
-              winRate:
-                (bootcamper.currentSoloWins || 0) + (bootcamper.currentSoloLosses || 0) > 0
-                  ? ((bootcamper.currentSoloWins || 0) / ((bootcamper.currentSoloWins || 0) + (bootcamper.currentSoloLosses || 0))) * 100
-                  : 0,
-            }
-          : null,
-        flexQueue: bootcamper.currentFlexTier
-          ? {
-              tier: bootcamper.currentFlexTier,
-              rank: bootcamper.currentFlexRank!,
-              leaguePoints: bootcamper.currentFlexLP!,
-              wins: bootcamper.currentFlexWins || 0,
-              losses: bootcamper.currentFlexLosses || 0,
-              winRate:
-                (bootcamper.currentFlexWins || 0) + (bootcamper.currentFlexLosses || 0) > 0
-                  ? ((bootcamper.currentFlexWins || 0) / ((bootcamper.currentFlexWins || 0) + (bootcamper.currentFlexLosses || 0))) * 100
-                  : 0,
-            }
-          : null,
-        peakRank: peakRank
-          ? {
-              tier: peakRank.tier,
-              rank: peakRank.rank,
-              leaguePoints: peakRank.leaguePoints,
-              wins: peakRank.wins,
-              losses: peakRank.losses,
-              winRate:
-                peakRank.wins + peakRank.losses > 0
-                  ? (peakRank.wins / (peakRank.wins + peakRank.losses)) * 100
-                  : 0,
-            }
-          : null,
-      };
-    });
-
-    // Wait for all image processing to complete
-    const ranksData = await Promise.all(ranksDataPromises);
-
-    return NextResponse.json(ranksData);
+    return NextResponse.json(await Promise.all(rows.map((row) => toEntry(row, liveStreamers))));
   } catch (error) {
     console.error('Error fetching ranks:', error);
     return NextResponse.json(

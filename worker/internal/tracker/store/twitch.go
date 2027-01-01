@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) SaveStream(ctx context.Context, player *Player, stream *twitch.TwitchStream) error {
-	if player.TwitchUserID == nil || player.TwitchLogin == nil {
+func (s *Store) SaveStream(ctx context.Context, streamer *Streamer, stream *twitch.TwitchStream) error {
+	if streamer.TwitchUserID == nil || streamer.TwitchLogin == nil {
 		return errors.New("player has no Twitch user ID or login")
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -20,7 +20,7 @@ func (s *Store) SaveStream(ctx context.Context, player *Player, stream *twitch.T
 	}
 	defer tx.Rollback(ctx)
 	var id string
-	err = tx.QueryRow(ctx, `SELECT id FROM bootcampers WHERE id = $1 FOR UPDATE`, player.ID).Scan(&id)
+	err = tx.QueryRow(ctx, `SELECT id FROM bootcampers WHERE id = $1 FOR UPDATE`, streamer.BootcamperID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -29,20 +29,20 @@ func (s *Store) SaveStream(ctx context.Context, player *Player, stream *twitch.T
 	}
 	if stream == nil {
 		_, err = tx.Exec(ctx, `UPDATE twitch_streams SET live = false, ended_at = now(), last_checked = now()
-			WHERE bootcamper_id = $1 AND live`, player.ID)
+			WHERE bootcamper_id = $1 AND live`, streamer.BootcamperID)
 	} else {
 		err = tx.QueryRow(ctx, `SELECT id FROM twitch_streams WHERE bootcamper_id = $1
-			ORDER BY started_at DESC LIMIT 1`, player.ID).Scan(&id)
-		streamURL := "https://www.twitch.tv/" + url.PathEscape(*player.TwitchLogin)
+			ORDER BY started_at DESC LIMIT 1`, streamer.BootcamperID).Scan(&id)
+		streamURL := "https://www.twitch.tv/" + url.PathEscape(*streamer.TwitchLogin)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, err = tx.Exec(ctx, `INSERT INTO twitch_streams
 				(bootcamper_id, twitch_user_id, stream_url, live, title, started_at, last_checked)
 				VALUES ($1, $2, $3, true, $4, $5, now())`,
-				player.ID, *player.TwitchUserID, streamURL, stream.Title, stream.StartedAt)
+				streamer.BootcamperID, *streamer.TwitchUserID, streamURL, stream.Title, stream.StartedAt)
 		} else if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE twitch_streams SET twitch_user_id=$2, stream_url=$3,
 				live=true, title=$4, started_at=$5, ended_at=NULL, last_checked=now() WHERE id=$1`,
-				id, *player.TwitchUserID, streamURL, stream.Title, stream.StartedAt)
+				id, *streamer.TwitchUserID, streamURL, stream.Title, stream.StartedAt)
 		}
 	}
 	if err != nil {

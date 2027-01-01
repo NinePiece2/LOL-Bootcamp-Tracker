@@ -150,7 +150,8 @@ export function DataTable<TData extends RowData>({
               data-state={row.id === highlightedRowId ? "selected" : undefined}
             >
               {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id} className="px-3 py-3 text-center">
+                // Images with max-width: 100% count as zero width when columns are sized, so content overlaps.
+                <TableCell key={cell.id} className="px-3 py-3 text-center [&_img]:max-w-none">
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
               ))}

@@ -56,6 +56,39 @@ func TestRiotEndpointsAndNotFound(t *testing.T) {
 	}
 }
 
+func TestChallengerPositionAndSeaAccountRoute(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if strings.Contains(r.URL.Path, "/challengerleagues/") {
+			w.Write([]byte(`{"entries":[{"leaguePoints":900},{"leaguePoints":1500},{"leaguePoints":1200}]}`))
+			return
+		}
+		w.Write([]byte(`{"gameName":"Player","tagLine":"OCE"}`))
+	}))
+	defer server.Close()
+	client, err := NewRiotClient("test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []string
+	client.baseURL = func(route string) string { routes = append(routes, route); return server.URL }
+	client.interval = 0
+	ctx := context.Background()
+	for lp, want := range map[int]int{1500: 1, 1200: 2, 900: 3} {
+		position, err := client.ChallengerPosition(ctx, "kr", "RANKED_SOLO_5x5", lp)
+		if err != nil || position != want {
+			t.Fatalf("position for %d LP = %d, %v", lp, position, err)
+		}
+	}
+	if requests != 1 {
+		t.Fatalf("ladder was not cached: %d requests", requests)
+	}
+	if _, err := client.Account(ctx, "oc1", "puuid"); err != nil || routes[len(routes)-1] != "asia" {
+		t.Fatalf("OCE account routes = %v, %v", routes, err)
+	}
+}
+
 func TestRiotRateLimitErrorIsNotReportedAsOffline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")

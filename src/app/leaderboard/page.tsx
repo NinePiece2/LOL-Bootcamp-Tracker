@@ -10,6 +10,8 @@ import { Trophy, TrendingUp, Target } from 'lucide-react';
 import { ListSwitcher } from '@/components/list-switcher';
 import { GameProfileLinks } from '@/components/game-profile-links';
 import { useListPreference } from '@/lib/use-list-preference';
+import { regionLabel } from '@/lib/regions';
+import { Hint } from '@/components/ui/tooltip';
 import { Modal } from '@/components/ui/modal';
 import LiveGamesSection from '../LiveGamesSection';
 
@@ -17,13 +19,15 @@ interface RankData {
   tier: string;
   rank: string;
   leaguePoints: number;
+  ladderPosition: number | null;
   wins: number;
   losses: number;
   winRate: number;
 }
 
 interface LeaderboardEntry {
-  id: string;
+  id: string; // account id: one row per account
+  bootcamperId: string;
   summonerName: string;
   name?: string | null;
   riotId?: string | null;
@@ -84,6 +88,37 @@ interface BootcamperWithGames {
   puuid?: string;
   games?: GameData[];
 }
+
+type BootcamperListItem = BootcamperWithGames & {
+  accounts: Array<Omit<BootcamperWithGames, 'name'> & { puuid: string }>;
+};
+
+/** The bootcamper as seen through one account's current game. */
+const viewThroughAccount = (
+  bootcamper: BootcamperListItem,
+  account: BootcamperListItem['accounts'][number],
+): BootcamperWithGames => ({ ...account, id: bootcamper.id, name: bootcamper.name });
+
+const tierColors: Record<string, string> = {
+  CHALLENGER: 'text-cyan-400 font-bold',
+  GRANDMASTER: 'text-red-500 font-bold',
+  MASTER: 'text-purple-500 font-bold',
+  DIAMOND: 'text-blue-400',
+  EMERALD: 'text-emerald-500',
+  PLATINUM: 'text-teal-400',
+  GOLD: 'text-yellow-500',
+  SILVER: 'text-gray-400',
+  BRONZE: 'text-amber-700',
+  IRON: 'text-stone-500',
+};
+
+/** "Challenger #12", "Master", or "Diamond II". */
+const formatTier = ({ tier, rank, ladderPosition }: RankData) => {
+  const name = tier.charAt(0) + tier.slice(1).toLowerCase();
+  if (tier === 'CHALLENGER') return ladderPosition ? `${name} #${ladderPosition}` : name;
+  if (tier === 'MASTER' || tier === 'GRANDMASTER') return name;
+  return `${name} ${rank}`;
+};
 
 export default function LeaderboardPage() {
   const { data: session } = useSession();
@@ -419,6 +454,7 @@ export default function LeaderboardPage() {
         <div className="flex flex-col">
           <div className="flex items-center gap-2">
             <span className="font-medium text-lg">{props.name || props.summonerName}</span>
+            <Badge variant="outline">{regionLabel(props.region)}</Badge>
             {props.role && (
               <span className={`text-xs px-2 py-0.5 rounded-full border ${roleColors[props.role] || ''}`}>
                 {props.role.charAt(0).toUpperCase() + props.role.slice(1)}
@@ -437,21 +473,7 @@ export default function LeaderboardPage() {
     const rank = props.soloQueue || props.flexQueue;
     if (!rank) return <span className="text-gray-400">Unranked</span>;
     
-    const tierColors: Record<string, string> = {
-      CHALLENGER: 'text-cyan-400 font-bold',
-      GRANDMASTER: 'text-red-500 font-bold',
-      MASTER: 'text-purple-500 font-bold',
-      DIAMOND: 'text-blue-400',
-      EMERALD: 'text-emerald-500',
-      PLATINUM: 'text-teal-400',
-      GOLD: 'text-yellow-500',
-      SILVER: 'text-gray-400',
-      BRONZE: 'text-amber-700',
-      IRON: 'text-stone-500',
-    };
-    
     const tierColor = tierColors[rank.tier] || 'text-gray-400';
-    const tierDisplay = rank.tier.charAt(0) + rank.tier.slice(1).toLowerCase();
     const queueType = props.soloQueue ? 'Solo/Duo' : 'Flex';
     
     const getRankEmblemUrl = (tier: string) => {
@@ -472,7 +494,7 @@ export default function LeaderboardPage() {
         <div className="flex flex-col gap-0">
           <div className="flex items-center gap-2">
             <span className={`font-semibold ${tierColor}`}>
-              {tierDisplay}{rank.tier === 'MASTER' || rank.tier === 'GRANDMASTER' || rank.tier === 'CHALLENGER' ? '' : ` ${rank.rank}`}
+              {formatTier(rank)}
             </span>
             <span className="text-sm text-gray-500">
               {rank.leaguePoints} LP
@@ -488,21 +510,7 @@ export default function LeaderboardPage() {
     const rank = props.peakRank;
     if (!rank) return <span className="text-gray-400">—</span>;
     
-    const tierColors: Record<string, string> = {
-      CHALLENGER: 'text-cyan-400 font-bold',
-      GRANDMASTER: 'text-red-500 font-bold',
-      MASTER: 'text-purple-500 font-bold',
-      DIAMOND: 'text-blue-400',
-      EMERALD: 'text-emerald-500',
-      PLATINUM: 'text-teal-400',
-      GOLD: 'text-yellow-500',
-      SILVER: 'text-gray-400',
-      BRONZE: 'text-amber-700',
-      IRON: 'text-stone-500',
-    };
-    
     const tierColor = tierColors[rank.tier] || 'text-gray-400';
-    const tierDisplay = rank.tier.charAt(0) + rank.tier.slice(1).toLowerCase();
     
     const getRankEmblemUrl = (tier: string) => {
       const tierLower = tier.toLowerCase();
@@ -521,7 +529,7 @@ export default function LeaderboardPage() {
         />
         <div className="flex flex-col gap-0">
           <span className={`font-semibold ${tierColor}`}>
-            {tierDisplay}{rank.tier === 'MASTER' || rank.tier === 'GRANDMASTER' || rank.tier === 'CHALLENGER' ? '' : ` ${rank.rank}`}
+            {formatTier(rank)}
           </span>
           <span className="text-xs text-gray-500">
             {rank.leaguePoints} LP
@@ -637,21 +645,21 @@ export default function LeaderboardPage() {
         // Fetch full bootcamper data with game details
         const listType = session?.user ? currentList : 'default';
         const response = await fetch(`/api/bootcampers?listType=${listType}`);
-        const allBootcampers: BootcamperWithGames[] = await response.json();
-        
-        let bootcamper = allBootcampers.find(b => b.id === props.id);
-        if (!bootcamper) {
-          const hasUserAssoc = (x: unknown): x is { userAssociationId?: string | null } => {
-            return typeof x === 'object' && x !== null && 'userAssociationId' in (x as Record<string, unknown>);
-          };
+        const allBootcampers: BootcamperListItem[] = await response.json();
 
-          bootcamper = allBootcampers.find(b => hasUserAssoc(b) && b.userAssociationId === props.id);
-        }
+        const bootcamper = allBootcampers.find(b => b.id === props.bootcamperId);
+        const account = bootcamper?.accounts.find(a => a.id === props.id);
         
-        if (bootcamper) {
-          const gameId = bootcamper.games?.[0]?.riotGameId;
-          const group = gameId ? allBootcampers.filter(b => b.games?.[0]?.riotGameId === gameId) : [bootcamper];
-          setSelectedLobbyGroup(group);
+        if (bootcamper && account) {
+          const gameId = account.games?.[0]?.riotGameId;
+          const teammates = allBootcampers.flatMap((other) => {
+            if (other.id === bootcamper.id || !gameId) return [];
+            const inSameGame = other.accounts.find(
+              (a) => a.region === account.region && a.games?.[0]?.riotGameId === gameId,
+            );
+            return inSameGame ? [viewThroughAccount(other, inSameGame)] : [];
+          });
+          setSelectedLobbyGroup([viewThroughAccount(bootcamper, account), ...teammates]);
           setSelectedLobbyFocusId(bootcamper.id);
         }
       } catch (error) {
@@ -666,10 +674,11 @@ export default function LeaderboardPage() {
         {isLive ? (
           <>
             <Badge variant="destructive">In Game</Badge>
+            <Hint label="View game details">
             <button
               onClick={handleViewGame}
               className="px-2 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors flex items-center gap-1"
-              title="View game details"
+              aria-label="View game details"
             >
               <svg 
                 className="w-4 h-4" 
@@ -691,6 +700,7 @@ export default function LeaderboardPage() {
                 />
               </svg>
             </button>
+            </Hint>
           </>
         ) : (
           <Badge variant="secondary">Idle</Badge>
@@ -741,9 +751,14 @@ export default function LeaderboardPage() {
     { id: 'position', header: '#', enableSorting: false, cell: ({ row }) => positionTemplate(row.original) },
     {
       id: 'summonerName',
-      accessorFn: (row) => row.name || row.summonerName,
+      accessorFn: (row) => [row.name || row.summonerName, row.riotId].filter(Boolean).join(' '),
       header: 'Player',
       cell: ({ row }) => summonerTemplate(row.original),
+    },
+    {
+      id: 'server',
+      accessorFn: (row) => regionLabel(row.region),
+      header: 'Server',
     },
     {
       id: 'currentRankSort',
@@ -776,7 +791,7 @@ export default function LeaderboardPage() {
               Bootcamp Leaderboard
             </h1>
             <p className="text-lg text-gray-400 max-w-2xl mx-auto">
-              Real-time rankings and performance metrics for all Korean bootcampers
+              Real-time rankings and performance metrics for every bootcamper account
             </p>
           </div>
           {session?.user && (
@@ -836,7 +851,7 @@ export default function LeaderboardPage() {
               </div>
             </div>
             <p className="text-sm text-gray-400 mb-1">Total Bootcampers</p>
-            <p className="text-xl font-bold text-white mb-1">{bootcampers.length}</p>
+            <p className="text-xl font-bold text-white mb-1">{new Set(bootcampers.map(b => b.bootcamperId)).size}</p>
             <p className="text-sm text-gray-500">
               {bootcampers.filter(b => b.status === 'in_game').length} currently in game
             </p>
@@ -850,7 +865,7 @@ export default function LeaderboardPage() {
           search={search}
           onSearchChange={setSearch}
           getRowId={(row) => row.id}
-          getSearchText={(row) => [row.name, row.summonerName, row.riotId, row.region, row.role, row.status, row.twitchLogin, row.soloQueue?.tier, row.flexQueue?.tier, row.peakRank?.tier].filter(Boolean).join(' ')}
+          getSearchText={(row) => [row.name, row.summonerName, row.riotId, regionLabel(row.region), row.role, row.status, row.twitchLogin, row.soloQueue?.tier, row.flexQueue?.tier, row.peakRank?.tier].filter(Boolean).join(' ')}
           highlightedRowId={highlightedRowId}
         />
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,21 +71,26 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	defer pool.Close()
 	_, err = pool.Exec(ctx, `
 		CREATE TABLE bootcampers (
-			id text PRIMARY KEY, puuid text NOT NULL, region text NOT NULL, summoner_name text NOT NULL,
-			status text NOT NULL DEFAULT 'idle', riot_id text, last_game_id text, twitch_user_id text,
-			twitch_login text, is_default boolean NOT NULL DEFAULT false, linked_to_default_id text,
-			start_date date NOT NULL DEFAULT current_date, planned_end_date date NOT NULL DEFAULT current_date,
-			actual_end_date date, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now(),
+			id text PRIMARY KEY, twitch_user_id text, twitch_login text, is_default boolean NOT NULL DEFAULT false,
+			start_date date NOT NULL DEFAULT current_date, planned_end_date date DEFAULT current_date,
+			actual_end_date date
+		);
+		CREATE TABLE riot_accounts (
+			id text PRIMARY KEY, bootcamper_id text NOT NULL, puuid text NOT NULL, region text NOT NULL,
+			summoner_name text NOT NULL, status text NOT NULL DEFAULT 'idle', riot_id text, last_game_id text,
+			created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now(),
 			current_solo_tier text, current_solo_rank text, current_solo_lp int, current_solo_wins int, current_solo_losses int,
 			current_flex_tier text, current_flex_rank text, current_flex_lp int, current_flex_wins int, current_flex_losses int,
 			peak_solo_tier text, peak_solo_rank text, peak_solo_lp int,
-			peak_flex_tier text, peak_flex_rank text, peak_flex_lp int, rank_updated_at timestamp, peak_updated_at timestamp
+			peak_flex_tier text, peak_flex_rank text, peak_flex_lp int, rank_updated_at timestamp, peak_updated_at timestamp,
+			current_solo_ladder_position int, current_flex_ladder_position int,
+			peak_solo_ladder_position int, peak_flex_ladder_position int
 		);
 		CREATE TABLE games (
 			id text PRIMARY KEY DEFAULT gen_random_uuid()::text, bootcamper_id text NOT NULL,
-			riot_game_id text NOT NULL, started_at timestamp NOT NULL DEFAULT now(),
+			account_id text NOT NULL, riot_game_id text NOT NULL, started_at timestamp NOT NULL DEFAULT now(),
 			ended_at timestamp, status text NOT NULL DEFAULT 'completed', match_data jsonb,
-			UNIQUE (riot_game_id, bootcamper_id)
+			UNIQUE (riot_game_id, account_id)
 		);
 		CREATE TABLE worker_outbox (
 			id text PRIMARY KEY, name text NOT NULL, data jsonb NOT NULL,
@@ -102,12 +108,15 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 			title text, started_at timestamp, ended_at timestamp, last_checked timestamp NOT NULL DEFAULT now()
 		);
 		CREATE TABLE user_bootcampers (bootcamper_id text NOT NULL, start_date timestamp NOT NULL, planned_end_date timestamp);
-		INSERT INTO bootcampers (id, puuid, region, summoner_name, is_default, twitch_user_id, twitch_login)
-		VALUES ('canonical', 'same', 'kr', 'Original', true, 't1', 'player');
-		INSERT INTO bootcampers (id, puuid, region, summoner_name, linked_to_default_id)
-		VALUES ('linked', 'same', 'kr', 'Original', NULL),
-		       ('unrelated', 'other', 'kr', 'Other', NULL);
-		INSERT INTO games (id, bootcamper_id, riot_game_id) VALUES ('game', 'canonical', '123')
+		INSERT INTO bootcampers (id, is_default, twitch_user_id, twitch_login)
+		VALUES ('canonical', true, 't1', 'player');
+		INSERT INTO bootcampers (id) VALUES ('linked'), ('unrelated');
+		INSERT INTO riot_accounts (id, bootcamper_id, puuid, region, summoner_name)
+		VALUES ('canonical', 'canonical', 'same', 'kr', 'Original'),
+		       ('canonical-euw', 'canonical', 'euw-puuid', 'euw1', 'Europe'),
+		       ('linked', 'linked', 'same', 'kr', 'Original'),
+		       ('unrelated', 'unrelated', 'other', 'kr', 'Other');
+		INSERT INTO games (id, bootcamper_id, account_id, riot_game_id) VALUES ('game', 'canonical', 'canonical', '123')
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -123,56 +132,59 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	if err != nil || rates[1].Top != 40 {
 		t.Fatalf("saved playrates = %v, %v", rates, err)
 	}
-	players, err := store.ActivePlayers(ctx)
-	if err != nil || len(players) != 2 {
-		t.Fatalf("active players = %v, %v", players, err)
+	schedule, err := store.ActivePlayers(ctx)
+	if err != nil || len(schedule.Accounts) != 3 || len(schedule.Streamers) != 1 {
+		t.Fatalf("active players = %v, %v", schedule, err)
 	}
-	foundCanonical := false
-	for _, active := range players {
-		foundCanonical = foundCanonical || active.ID == "canonical"
+	// The shared KR account is polled once, through the default bootcamper.
+	if !slices.Contains(schedule.Accounts, "canonical") || slices.Contains(schedule.Accounts, "linked") {
+		t.Fatalf("shared account not deduplicated: %v", schedule.Accounts)
 	}
-	if !foundCanonical {
-		t.Fatal("default player was not selected as canonical")
-	}
-	var linkedTo string
-	if err := pool.QueryRow(ctx, `SELECT linked_to_default_id FROM bootcampers WHERE id = 'linked'`).Scan(&linkedTo); err != nil || linkedTo != "canonical" {
-		t.Fatalf("reconciled reference = %q, %v", linkedTo, err)
-	}
-	player, err := store.Player(ctx, "canonical")
+	player, err := store.Account(ctx, "canonical")
 	if err != nil || player == nil {
-		t.Fatalf("fetch canonical player: %v", err)
+		t.Fatalf("fetch canonical account: %v", err)
+	}
+	streamer, err := store.Streamer(ctx, "canonical")
+	if err != nil || streamer == nil {
+		t.Fatalf("fetch streamer: %v", err)
 	}
 	if err := store.UpdateName(ctx, player, riot.RiotAccount{GameName: "Updated", TagLine: "KR"}); err != nil {
 		t.Fatal(err)
 	}
 	entries := []ranks.Entry{{QueueType: "RANKED_SOLO_5x5", Tier: "IRON", Rank: "IV", LeaguePoints: 50, Wins: 4, Losses: 2}}
-	if err := store.SaveRanks(ctx, player, entries); err != nil {
+	position := 5
+	if err := store.SaveRanks(ctx, player, entries, map[string]*int{"RANKED_SOLO_5x5": &position}); err != nil {
 		t.Fatal(err)
 	}
 	entries[0].LeaguePoints = 20
-	if err := store.SaveRanks(ctx, player, entries); err != nil {
+	if err := store.SaveRanks(ctx, player, entries, map[string]*int{"RANKED_SOLO_5x5": nil}); err != nil {
 		t.Fatal(err)
 	}
 	var name, tier string
-	var currentLP, peakLP int
-	if err := pool.QueryRow(ctx, `SELECT summoner_name, peak_solo_tier, current_solo_lp, peak_solo_lp
-		FROM bootcampers WHERE id = 'linked'`).Scan(&name, &tier, &currentLP, &peakLP); err != nil {
+	var currentLP, peakLP, peakPosition int
+	var currentPosition *int
+	if err := pool.QueryRow(ctx, `SELECT summoner_name, peak_solo_tier, current_solo_lp, peak_solo_lp,
+		current_solo_ladder_position, peak_solo_ladder_position
+		FROM riot_accounts WHERE id = 'linked'`).Scan(&name, &tier, &currentLP, &peakLP, &currentPosition, &peakPosition); err != nil {
 		t.Fatal(err)
 	}
-	if name != "Updated" || tier != "IRON" || currentLP != 20 || peakLP != 50 {
-		t.Fatalf("linked player has wrong name/ranks: %s %s %d %d", name, tier, currentLP, peakLP)
+	if name != "Updated" || tier != "IRON" || currentLP != 20 || peakLP != 50 || currentPosition != nil || peakPosition != 5 {
+		t.Fatalf("linked account has wrong name/ranks: %s %s %d %d %v %d", name, tier, currentLP, peakLP, currentPosition, peakPosition)
 	}
-	if err := store.SaveMatch(ctx, "canonical", "123", []byte(`{"matchId":"KR_123"}`)); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT summoner_name FROM riot_accounts WHERE id = 'canonical-euw'`).Scan(&name); err != nil || name != "Europe" {
+		t.Fatalf("other server account was changed: %q, %v", name, err)
+	}
+	if err := store.SaveMatch(ctx, player, "123", []byte(`{"matchId":"KR_123"}`)); err != nil {
 		t.Fatal(err)
 	}
 	var matchID string
 	if err := pool.QueryRow(ctx, `SELECT match_data->>'matchId' FROM games WHERE id='game'`).Scan(&matchID); err != nil || matchID != "KR_123" {
 		t.Fatalf("saved match = %q, %v", matchID, err)
 	}
-	if err := store.SaveStream(ctx, player, &twitch.TwitchStream{StartedAt: time.Now(), Title: "Live"}); err != nil {
+	if err := store.SaveStream(ctx, streamer, &twitch.TwitchStream{StartedAt: time.Now(), Title: "Live"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveStream(ctx, player, nil); err != nil {
+	if err := store.SaveStream(ctx, streamer, nil); err != nil {
 		t.Fatal(err)
 	}
 	var live bool
@@ -217,7 +229,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	}
 	var status string
 	var pending int
-	if err := pool.QueryRow(ctx, `SELECT status FROM bootcampers WHERE id = 'linked'`).Scan(&status); err != nil || status != "idle" {
+	if err := pool.QueryRow(ctx, `SELECT status FROM riot_accounts WHERE id = 'linked'`).Scan(&status); err != nil || status != "idle" {
 		t.Fatalf("linked game status = %q, %v", status, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_outbox`).Scan(&pending); err != nil || pending != 2 {
@@ -274,10 +286,10 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, err := queue.JobSchedulers(ctx, 0, -1, true)
-	if err != nil || len(first) != 8 {
+	if err != nil || len(first) != 11 {
 		t.Fatalf("initial schedulers = %d, %v", len(first), err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE bootcampers SET planned_end_date = current_date - 1 WHERE puuid = 'same'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE bootcampers SET planned_end_date = current_date - 1 WHERE id IN ('canonical', 'linked')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := scheduler.Reconcile(ctx); err != nil {
@@ -294,7 +306,7 @@ func TestPostgresStoreAndQueue(t *testing.T) {
 	if err := scheduler.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if schedulers, err := queue.JobSchedulers(ctx, 0, -1, true); err != nil || len(schedulers) != 8 {
+	if schedulers, err := queue.JobSchedulers(ctx, 0, -1, true); err != nil || len(schedulers) != 11 {
 		t.Fatalf("associated player schedulers = %d, %v", len(schedulers), err)
 	}
 

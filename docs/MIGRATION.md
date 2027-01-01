@@ -7,8 +7,7 @@ Worker startup initializes or updates the separate BullMQ queue schema.
 **Do not run the baseline against an existing database.** When ready for
 cutover, provision a new database with an empty `public` schema and set
 `DATABASE_URL` to that database. Old accounts, sessions and application data
-are not migrated. The application migrations include removal of legacy auth
-tables and password hashes.
+are not migrated.
 
 Start the web app first; it initializes an empty database automatically. Its
 migration check refuses an initial baseline on a non-empty `public` schema,

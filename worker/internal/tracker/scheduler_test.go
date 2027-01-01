@@ -9,9 +9,11 @@ import (
 	bullmq "github.com/taskforcesh/bullmq-go"
 )
 
-type fakePlayers []store.ScheduledPlayer
+type fakePlayers store.Schedule
 
-func (f fakePlayers) ActivePlayers(context.Context) ([]store.ScheduledPlayer, error) { return f, nil }
+func (f fakePlayers) ActivePlayers(context.Context) (store.Schedule, error) {
+	return store.Schedule(f), nil
+}
 
 type fakeQueue struct {
 	existing       []*bullmq.JobScheduler
@@ -37,7 +39,7 @@ func TestReconcileAddsMissingAndRemovesObsoleteSchedulers(t *testing.T) {
 		{ID: "tracker-twitch-deleted", Name: "twitch", Every: 60000},
 		{ID: "other-scheduler", Name: "unrelated"},
 	}}
-	scheduler := &Scheduler{players: fakePlayers{{ID: "active", HasTwitch: true}}, queue: queue}
+	scheduler := &Scheduler{players: fakePlayers{Accounts: []string{"active"}, Streamers: []string{"active"}}, queue: queue}
 	if err := scheduler.Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestReconcileAddsMissingAndRemovesObsoleteSchedulers(t *testing.T) {
 
 func TestReconcileSurfacesQueueFailure(t *testing.T) {
 	queue := &fakeQueue{err: errors.New("unavailable")}
-	scheduler := &Scheduler{players: fakePlayers{{ID: "active"}}, queue: queue}
+	scheduler := &Scheduler{players: fakePlayers{Accounts: []string{"active"}}, queue: queue}
 	if err := scheduler.Reconcile(context.Background()); err == nil {
 		t.Fatal("queue failure was ignored")
 	}

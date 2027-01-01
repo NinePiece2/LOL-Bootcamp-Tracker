@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/playrates"
+	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/ranks"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/riot"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/spectator"
 	"github.com/NinePiece2/LOL-Bootcamp-Tracker/worker/internal/tracker/store"
@@ -25,6 +26,7 @@ type Processor struct {
 }
 
 type jobData struct {
+	AccountID    string `json:"accountId"`
 	BootcamperID string `json:"bootcamperId"`
 	GameID       string `json:"gameId"`
 }
@@ -49,6 +51,10 @@ func (p *Processor) Process(ctx context.Context, job *bullmq.Job) (result any, e
 	if job.Name != "playrates" {
 		if err := job.DecodeData(&data); err != nil {
 			return nil, bullmq.NewUnrecoverableError("invalid job payload: %v", err)
+		}
+		if data.AccountID != "" {
+			summary = summary.With("account_id", data.AccountID)
+			logger = logger.With("account_id", data.AccountID)
 		}
 		if data.BootcamperID != "" {
 			summary = summary.With("bootcamper_id", data.BootcamperID)
@@ -79,52 +85,86 @@ func (p *Processor) process(ctx context.Context, job *bullmq.Job, data jobData) 
 		}
 		return nil, p.store.SavePlayrates(ctx, rates, patch)
 	}
-	if data.BootcamperID == "" {
-		return nil, bullmq.NewUnrecoverableError("job has no bootcamperId")
+	if job.Name == "twitch" {
+		return p.checkStream(ctx, data)
 	}
-	player, err := p.store.Player(ctx, data.BootcamperID)
-	if err != nil || player == nil {
+	// Jobs queued before accounts existed only carry bootcamperId, which the
+	// migration reused as the ID of that bootcamper's first account.
+	accountID := data.AccountID
+	if accountID == "" {
+		accountID = data.BootcamperID
+	}
+	if accountID == "" {
+		return nil, bullmq.NewUnrecoverableError("job has no accountId")
+	}
+	account, err := p.store.Account(ctx, accountID)
+	if err != nil || account == nil {
 		return nil, err
 	}
 	switch job.Name {
 	case "spectator":
-		return nil, p.checkSpectator(ctx, player)
+		return nil, p.checkSpectator(ctx, account)
 	case "name":
-		account, err := p.riot.Account(ctx, player.Region, player.PUUID)
+		riotAccount, err := p.riot.Account(ctx, account.Region, account.PUUID)
 		if err != nil {
 			return nil, err
 		}
-		return nil, p.store.UpdateName(ctx, player, account)
+		return nil, p.store.UpdateName(ctx, account, riotAccount)
 	case "rank":
-		entries, err := p.riot.LeagueEntries(ctx, player.Region, player.PUUID)
+		entries, err := p.riot.LeagueEntries(ctx, account.Region, account.PUUID)
 		if err != nil {
 			return nil, err
 		}
-		return nil, p.store.SaveRanks(ctx, player, entries)
-	case "twitch":
-		if player.TwitchUserID == nil || player.TwitchLogin == nil {
-			return nil, nil
-		}
-		stream, err := p.twitch.Stream(ctx, *player.TwitchUserID)
-		if err != nil {
-			return nil, err
-		}
-		return nil, p.store.SaveStream(ctx, player, stream)
+		return nil, p.store.SaveRanks(ctx, account, entries, p.ladderPositions(ctx, account.Region, entries))
 	case "match":
 		if data.GameID == "" {
 			return nil, bullmq.NewUnrecoverableError("match job has no gameId")
 		}
-		match, err := p.riot.Match(ctx, player.Region, data.GameID)
+		match, err := p.riot.Match(ctx, account.Region, data.GameID)
 		if err != nil {
 			return nil, err
 		}
-		return nil, p.store.SaveMatch(ctx, player.ID, data.GameID, match)
+		return nil, p.store.SaveMatch(ctx, account, data.GameID, match)
 	default:
 		return nil, bullmq.NewUnrecoverableError("unknown job name %q", job.Name)
 	}
 }
 
-func (p *Processor) checkSpectator(ctx context.Context, player *store.Player) error {
+func (p *Processor) checkStream(ctx context.Context, data jobData) (any, error) {
+	if data.BootcamperID == "" {
+		return nil, bullmq.NewUnrecoverableError("twitch job has no bootcamperId")
+	}
+	streamer, err := p.store.Streamer(ctx, data.BootcamperID)
+	if err != nil || streamer == nil || streamer.TwitchUserID == nil || streamer.TwitchLogin == nil {
+		return nil, err
+	}
+	stream, err := p.twitch.Stream(ctx, *streamer.TwitchUserID)
+	if err != nil {
+		return nil, err
+	}
+	return nil, p.store.SaveStream(ctx, streamer, stream)
+}
+
+// ladderPositions looks up Challenger placements. A queue whose lookup fails is
+// left out so the stored position is kept.
+func (p *Processor) ladderPositions(ctx context.Context, region string, entries []ranks.Entry) map[string]*int {
+	positions := map[string]*int{"RANKED_SOLO_5x5": nil, "RANKED_FLEX_SR": nil}
+	for _, entry := range entries {
+		if _, tracked := positions[entry.QueueType]; !tracked || entry.Tier != "CHALLENGER" {
+			continue
+		}
+		position, err := p.riot.ChallengerPosition(ctx, region, entry.QueueType, entry.LeaguePoints)
+		if err != nil {
+			slog.WarnContext(ctx, "challenger ladder lookup failed", "region", region, "queue", entry.QueueType, "error", err)
+			delete(positions, entry.QueueType)
+			continue
+		}
+		positions[entry.QueueType] = &position
+	}
+	return positions
+}
+
+func (p *Processor) checkSpectator(ctx context.Context, player *store.Account) error {
 	game, err := p.riot.ActiveGame(ctx, player.Region, player.PUUID)
 	if err != nil {
 		return err

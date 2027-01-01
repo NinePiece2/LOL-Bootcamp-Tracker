@@ -15,6 +15,9 @@ import { GameProfileLinks } from '@/components/game-profile-links';
 import { format } from 'date-fns';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import { useToast } from '@/components/ui/toast';
+import type { PlayerAccount } from '@/lib/players';
+import { regionLabel } from '@/lib/regions';
+import { Hint } from '@/components/ui/tooltip';
 
 interface Game {
   id: string;
@@ -31,18 +34,66 @@ interface Bootcamper {
   name?: string | null;
   summonerName: string;
   riotId?: string | null;
-  region: string;
+  accounts: PlayerAccount[];
   twitchLogin: string | null;
   role: string | null;
   status: string;
   startDate: string;
-  plannedEndDate: string;
+  plannedEndDate: string | null;
   actualEndDate: string | null;
   games: Game[];
   twitchStreams: TwitchStream[];
   userAssociationId?: string | null;
   userId?: string | null;
 }
+
+const ROLE_COLORS: Record<string, string> = {
+  pro: 'bg-yellow-500',
+  streamer: 'bg-purple-500',
+  rookie: 'bg-blue-500',
+};
+
+const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+const formatDate = (value: string | null) => (value ? format(new Date(value), 'MMM d, yyyy') : '');
+
+// Filtering and searching match the text shown in the table, not the stored values.
+const statusText = (player: Bootcamper) => [
+  player.status === 'in_game' && 'In Game',
+  player.twitchStreams?.length > 0 && 'Live',
+].filter(Boolean).join(' ') || 'Idle';
+const playerText = (player: Bootcamper) => [
+  player.name,
+  ...player.accounts.flatMap((account) => [account.summonerName, account.riotId]),
+].filter(Boolean).join(' ');
+const serverText = (player: Bootcamper) =>
+  [...new Set(player.accounts.map((account) => regionLabel(account.region)))].join(', ');
+const roleText = (player: Bootcamper) => (player.role ? capitalize(player.role) : '');
+
+const dateColumn = (
+  id: 'startDate' | 'plannedEndDate',
+  header: string,
+): ColumnDef<Bootcamper, unknown> => ({
+  id,
+  header,
+  accessorFn: (row) => row[id] ?? '',
+  enableColumnFilter: false,
+  cell: ({ row }) => row.original[id]
+    ? <span className="whitespace-nowrap">{formatDate(row.original[id])}</span>
+    : <span className="text-gray-400">—</span>,
+});
+
+const textColumn = (
+  id: string,
+  header: string,
+  text: (player: Bootcamper) => string,
+  cell: (player: Bootcamper) => React.ReactNode,
+): ColumnDef<Bootcamper, unknown> => ({
+  id,
+  header,
+  accessorFn: text,
+  filterFn: 'includesString',
+  cell: ({ row }) => cell(row.original),
+});
 
 export default function RosterPage() {
   const { data: session, status } = useSession();
@@ -51,7 +102,9 @@ export default function RosterPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showSelectDialog, setShowSelectDialog] = useState(false);
-  const [editingBootcamper, setEditingBootcamper] = useState<Bootcamper | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // Looked up by ID so the edit dialog sees refetched accounts.
+  const editingBootcamper = bootcampers.find((player) => player.id === editingId) ?? null;
   const [search, setSearch] = useState('');
   const { toast } = useToast();
   
@@ -117,51 +170,31 @@ export default function RosterPage() {
     );
   };
 
-  const dateTemplate = (field: 'startDate' | 'plannedEndDate') => {
-    const DateCell = (props: Bootcamper) => {
-      if (!props[field]) return <span className="text-gray-400">—</span>;
-      return <span>{format(new Date(props[field]), 'MMM d, yyyy')}</span>;
-    };
-    DateCell.displayName = `DateCell_${field}`;
-    return DateCell;
-  };
-
-  const summonerTemplate = (props: Bootcamper & { riotId?: string | null }) => {
+  const summonerTemplate = (props: Bootcamper) => {
     return (
-      <div className="flex items-center gap-2 justify-center">
-        <div className="flex flex-col">
-          <span className="font-medium">{props.name || props.summonerName}</span>
-          {props.name && (
-            <span className="text-xs text-gray-500">{props.summonerName}</span>
-          )}
-          {props.riotId && !props.name && (
-            <span className="text-xs text-gray-500">{props.riotId}</span>
-          )}
-        </div>
-        <GameProfileLinks 
-          riotId={props.riotId || null}
-          summonerName={props.summonerName}
-          region={props.region}
-          size="sm"
-        />
+      <div className="flex flex-col items-center gap-1">
+        {props.name && <span className="font-medium">{props.name}</span>}
+        {props.accounts.map((account) => (
+          <div key={account.id} className="flex items-center gap-2">
+            <Badge variant="outline">{regionLabel(account.region)}</Badge>
+            <span className={props.name ? 'text-sm text-gray-400' : 'font-medium'}>
+              {account.riotId || account.summonerName}
+            </span>
+            <GameProfileLinks
+              riotId={account.riotId}
+              summonerName={account.summonerName}
+              region={account.region}
+              size="sm"
+            />
+          </div>
+        ))}
       </div>
     );
   };
 
   const roleTemplate = (props: Bootcamper) => {
     if (!props.role) return <span className="text-gray-400">—</span>;
-    
-    const roleColors: Record<string, string> = {
-      pro: 'bg-yellow-500',
-      streamer: 'bg-purple-500',
-      rookie: 'bg-blue-500',
-    };
-    
-    return (
-      <Badge className={roleColors[props.role] || ''}>
-        {props.role.charAt(0).toUpperCase() + props.role.slice(1)}
-      </Badge>
-    );
+    return <Badge className={ROLE_COLORS[props.role] || ''}>{capitalize(props.role)}</Badge>;
   };
 
   const actionsTemplate = (props: Bootcamper) => {
@@ -175,26 +208,30 @@ export default function RosterPage() {
     return (
       <div className="flex gap-2 justify-center">
         {canEdit && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setEditingBootcamper(props)}
-            aria-label={`Edit ${props.name || props.summonerName}`}
-            className="h-8 px-2"
-          >
-            <Pencil className="h-4 w-4" />
-          </Button>
+          <Hint label="Edit bootcamper and accounts">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setEditingId(props.id)}
+              aria-label={`Edit ${props.name || props.summonerName}`}
+              className="h-8 px-2"
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+          </Hint>
         )}
         {canDelete && (
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => handleDelete(props.id)}
-            aria-label={`Remove ${props.name || props.summonerName}`}
-            className="h-8 px-2"
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          <Hint label="Remove from list">
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => handleDelete(props.id)}
+              aria-label={`Remove ${props.name || props.summonerName}`}
+              className="h-8 px-2"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </Hint>
         )}
         {!canEdit && !canDelete && <span className="text-sm text-gray-400">—</span>}
       </div>
@@ -262,18 +299,13 @@ export default function RosterPage() {
   }
 
   const columns: ColumnDef<Bootcamper, unknown>[] = [
-    {
-      id: 'summonerName',
-      accessorFn: (row) => [row.summonerName, row.name, row.riotId].filter(Boolean).join(' '),
-      header: 'Summoner',
-      cell: ({ row }) => summonerTemplate(row.original),
-    },
-    { accessorKey: 'region', header: 'Region' },
-    { accessorKey: 'status', header: 'Status', cell: ({ row }) => statusTemplate(row.original) },
-    { accessorKey: 'role', header: 'Role', cell: ({ row }) => roleTemplate(row.original) },
-    { accessorKey: 'twitchLogin', header: 'Twitch', cell: ({ row }) => twitchTemplate(row.original) },
-    { accessorKey: 'startDate', header: 'Start Date', cell: ({ row }) => dateTemplate('startDate')(row.original) },
-    { accessorKey: 'plannedEndDate', header: 'End Date', cell: ({ row }) => dateTemplate('plannedEndDate')(row.original) },
+    textColumn('summonerName', 'Summoner', playerText, summonerTemplate),
+    textColumn('region', 'Server', serverText, (player) => serverText(player)),
+    textColumn('status', 'Status', statusText, statusTemplate),
+    textColumn('role', 'Role', roleText, roleTemplate),
+    { ...textColumn('twitchLogin', 'Twitch', (player) => player.twitchLogin ?? '', twitchTemplate), enableColumnFilter: false },
+    dateColumn('startDate', 'Start Date'),
+    dateColumn('plannedEndDate', 'End Date'),
   ];
   if (session.user.isAdmin || currentList === 'user') {
     columns.push({
@@ -286,7 +318,7 @@ export default function RosterPage() {
   }
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
+    <div className="mx-auto w-full max-w-screen-2xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-wrap justify-between items-center gap-4">
         <div className="flex flex-wrap items-center gap-6">
           <div>
@@ -309,7 +341,7 @@ export default function RosterPage() {
         search={search}
         onSearchChange={setSearch}
         getRowId={(row) => row.id}
-        getSearchText={(row) => [row.name, row.summonerName, row.riotId, row.region, row.status, row.role, row.twitchLogin, row.startDate, row.plannedEndDate].filter(Boolean).join(' ')}
+        getSearchText={(row) => [playerText(row), serverText(row), statusText(row), roleText(row), row.twitchLogin].filter(Boolean).join(' ')}
         showColumnFilters
         pageSize={20}
       />
@@ -332,7 +364,7 @@ export default function RosterPage() {
       <EditBootcamperDialog
         bootcamper={editingBootcamper}
         open={!!editingBootcamper}
-        onOpenChange={(open) => !open && setEditingBootcamper(null)}
+        onOpenChange={(open) => !open && setEditingId(null)}
         onSuccess={fetchBootcampers}
       />
     </div>

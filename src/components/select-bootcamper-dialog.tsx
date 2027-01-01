@@ -26,6 +26,8 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Search, User, Gamepad2, Check } from 'lucide-react';
 import { useToast } from './ui/toast';
+import type { PlayerAccount } from '@/lib/players';
+import { regionLabel } from '@/lib/regions';
 
 const formSchema = z.object({
   selectedBootcamperIds: z.array(z.string()).min(1, 'Please select at least one bootcamper'),
@@ -37,13 +39,12 @@ interface DefaultBootcamper {
   id: string;
   name?: string | null;
   summonerName: string;
-  riotId?: string | null;
-  region: string;
+  accounts: PlayerAccount[];
   twitchLogin: string | null;
   role: string | null;
   status: string;
   startDate: string;
-  plannedEndDate: string;
+  plannedEndDate: string | null;
 }
 
 interface SelectBootcamperDialogProps {
@@ -118,10 +119,12 @@ export function SelectBootcamperDialog({
   const query = searchQuery.toLowerCase();
   const filteredBootcampers = !searchQuery.trim() ? defaultBootcampers : defaultBootcampers.filter(
     (bootcamper) =>
-      bootcamper.summonerName.toLowerCase().includes(query) ||
       bootcamper.name?.toLowerCase().includes(query) ||
-      bootcamper.riotId?.toLowerCase().includes(query) ||
-      bootcamper.twitchLogin?.toLowerCase().includes(query)
+      bootcamper.role?.toLowerCase().includes(query) ||
+      bootcamper.twitchLogin?.toLowerCase().includes(query) ||
+      bootcamper.accounts.some((account) =>
+        [account.summonerName, account.riotId, regionLabel(account.region)]
+          .some((value) => value?.toLowerCase().includes(query)))
   );
 
   useEffect(() => {
@@ -340,23 +343,20 @@ export function SelectBootcamperDialog({
                                 <span className="text-sm text-gray-500">({bootcamper.summonerName})</span>
                               )}
                             </div>
-                            <div className="flex items-center gap-2 text-sm text-gray-500">
-                              <span className="uppercase">{bootcamper.region}</span>
-                              {bootcamper.riotId && (
-                                <>
-                                  <span>•</span>
-                                  <span>{bootcamper.riotId}</span>
-                                </>
-                              )}
+                            <div className="flex flex-wrap items-center gap-x-3 text-sm text-gray-500">
+                              {bootcamper.accounts.map((account) => (
+                                <span key={account.id}>
+                                  {regionLabel(account.region)} · {account.riotId || account.summonerName}
+                                </span>
+                              ))}
                               {bootcamper.twitchLogin && (
-                                <>
-                                  <span>•</span>
-                                  <span className="text-purple-600">twitch.tv/{bootcamper.twitchLogin}</span>
-                                </>
+                                <span className="text-purple-600">twitch.tv/{bootcamper.twitchLogin}</span>
                               )}
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-gray-400 mt-1">
-                              <span>{formatDate(bootcamper.startDate)} - {formatDate(bootcamper.plannedEndDate)}</span>
+                            <div className="flex items-center gap-2 text-sm text-gray-400 mt-1">
+                              <span>
+                                {formatDate(bootcamper.startDate)} - {bootcamper.plannedEndDate ? formatDate(bootcamper.plannedEndDate) : 'Open-ended'}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -416,7 +416,7 @@ export function SelectBootcamperDialog({
                     name="plannedEndDate"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Planned End Date</FormLabel>
+                        <FormLabel>Planned End Date (optional)</FormLabel>
                         <FormControl>
                           <Input type="date" {...field} />
                         </FormControl>
